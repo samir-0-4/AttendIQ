@@ -1,0 +1,15 @@
+spring:
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/attendiq}
+    username: ${DB_USER:postgres}
+    password: ${DB_PASSWORD:postgres}
+
+attendiq:
+  cookie-secure: false
+  mail:
+    enabled: ${MAIL_ENABLED:true}
+
+logging:
+  level:
+    com.attendiq: INFO
+    org.springframework.security: WARN

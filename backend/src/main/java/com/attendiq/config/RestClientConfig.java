@@ -1,0 +1,35 @@
+package com.attendiq.config;
+
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
+import org.springframework.web.client.RestClient;
+
+import java.time.Duration;
+
+@Configuration
+public class RestClientConfig {
+
+    @Bean
+    public RestClient aiRestClient(AttendIQProperties properties) {
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(Duration.ofMillis(3000));
+        factory.setReadTimeout(Duration.ofMillis(properties.getAiService().getTimeoutMs()));
+
+        return RestClient.builder()
+                .baseUrl(properties.getAiService().getUrl())
+                .defaultHeader("X-AI-Service-Token", properties.getAiService().getToken())
+                .requestFactory(factory)
+                .build();
+    }
+
+    @Bean
+    public RestClient llmRestClient() {
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(Duration.ofMillis(4000));
+        factory.setReadTimeout(Duration.ofMillis(20000));
+        return RestClient.builder()
+                .requestFactory(factory)
+                .build();
+    }
+}

@@ -1,0 +1,99 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-attendiq}
+      POSTGRES_USER: ${DB_USER:-attendiq}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-attendiq_dev_password}
+    volumes:
+      - attendiq_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-attendiq} -d ${POSTGRES_DB:-attendiq}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - attendiq_net
+
+  mailpit:
+    image: axllent/mailpit:v1.21
+    restart: unless-stopped
+    ports:
+      - "8025:8025"
+    networks:
+      - attendiq_net
+
+  ai-service:
+    build:
+      context: ./ai-service
+    restart: unless-stopped
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      AI_SERVICE_TOKEN: ${AI_SERVICE_TOKEN:-dev-ai-service-token-change-me}
+      ALLOW_MOCK_AI: ${ALLOW_MOCK_AI:-false}
+    volumes:
+      - attendiq_ai_models:/app/models
+    expose:
+      - "8000"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    networks:
+      - attendiq_net
+
+  backend:
+    build:
+      context: ./backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      ai-service:
+        condition: service_healthy
+    environment:
+      APP_ENV: ${APP_ENV:-dev}
+      DB_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-attendiq}
+      DB_USER: ${DB_USER:-attendiq}
+      DB_PASSWORD: ${DB_PASSWORD:-attendiq_dev_password}
+      JWT_SECRET: ${JWT_SECRET:-dev-only-change-this-secret-key-at-least-64-characters-long-for-hs512-signing}
+      BIOMETRIC_ENCRYPTION_KEY: ${BIOMETRIC_ENCRYPTION_KEY:-dev-only-32-byte-encryption-key!}
+      AI_SERVICE_URL: http://ai-service:8000
+      AI_SERVICE_TOKEN: ${AI_SERVICE_TOKEN:-dev-ai-service-token-change-me}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-llama-3.1-8b-instant}
+      SMTP_HOST: ${SMTP_HOST:-mailpit}
+      SMTP_PORT: ${SMTP_PORT:-1025}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3000}
+      STORAGE_TYPE: ${STORAGE_TYPE:-local}
+      STORAGE_PATH: /app/storage
+    volumes:
+      - attendiq_storage:/app/storage
+    ports:
+      - "8080:8080"
+    networks:
+      - attendiq_net
+
+  frontend:
+    build:
+      context: ./frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "3000:80"
+    networks:
+      - attendiq_net
+
+volumes:
+  attendiq_pg_data:
+  attendiq_storage:
+  attendiq_ai_models:
+
+networks:
+  attendiq_net:
+    driver: bridge

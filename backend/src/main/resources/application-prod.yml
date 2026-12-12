@@ -1,0 +1,22 @@
+spring:
+  datasource:
+    url: ${DB_URL}
+    username: ${DB_USER}
+    password: ${DB_PASSWORD}
+
+attendiq:
+  cookie-secure: true
+  jwt:
+    secret: ${JWT_SECRET}
+  biometric:
+    encryption-key: ${BIOMETRIC_ENCRYPTION_KEY}
+  ai-service:
+    url: ${AI_SERVICE_URL}
+    token: ${AI_SERVICE_TOKEN}
+  mail:
+    enabled: true
+
+logging:
+  level:
+    root: WARN
+    com.attendiq: INFO
