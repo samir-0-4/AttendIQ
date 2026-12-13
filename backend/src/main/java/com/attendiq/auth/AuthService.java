@@ -109,14 +109,20 @@ public class AuthService {
         }
 
         if (!passwordMatches) {
-            int attempts = user.getLockedUntil() != null ? 1 : user.getFailedLoginAttempts() + 1;
-            user.setFailedLoginAttempts(attempts);
-            if (attempts >= MAX_FAILED_ATTEMPTS) {
-                user.setLockedUntil(Instant.now().plus(LOCK_MINUTES, ChronoUnit.MINUTES));
+            boolean protectDemo = properties.isDemoMode() && user.getEmail().endsWith("@attendiq.dev");
+            if (!protectDemo) {
+                int attempts = user.getLockedUntil() != null ? 1 : user.getFailedLoginAttempts() + 1;
+                user.setFailedLoginAttempts(attempts);
+                if (attempts >= MAX_FAILED_ATTEMPTS) {
+                    user.setLockedUntil(Instant.now().plus(LOCK_MINUTES, ChronoUnit.MINUTES));
+                }
+                userRepository.save(user);
+                auditService.logExplicit(user.getInstitution().getId(), user.getId(), user.getEmail(), user.getRole().name(),
+                        "AUTH_LOGIN_FAILED", "USER", String.valueOf(user.getId()), "FAILURE", "Bad password attempt #" + attempts);
+            } else {
+                auditService.logExplicit(user.getInstitution().getId(), user.getId(), user.getEmail(), user.getRole().name(),
+                        "AUTH_LOGIN_FAILED", "USER", String.valueOf(user.getId()), "FAILURE", "Demo bad password attempt");
             }
-            userRepository.save(user);
-            auditService.logExplicit(user.getInstitution().getId(), user.getId(), user.getEmail(), user.getRole().name(),
-                    "AUTH_LOGIN_FAILED", "USER", String.valueOf(user.getId()), "FAILURE", "Bad password attempt #" + attempts);
             throw new BusinessException("Invalid email or password.", HttpStatus.UNAUTHORIZED);
         }
 
