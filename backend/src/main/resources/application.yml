@@ -93,5 +93,7 @@ attendiq:
     secret-key: ${STORAGE_SECRET_KEY:}
   mail:
     invitation-ttl-minutes: ${INVITATION_TTL_MINUTES:1440}
-    from: ${SMTP_FROM:noreply@attendiq.local}
+    provider: ${MAIL_PROVIDER:smtp}
+    resend-api-key: ${RESEND_API_KEY:}
     enabled: ${MAIL_ENABLED:false}
+    from: ${MAIL_FROM:${SMTP_FROM:noreply@attendiq.local}}

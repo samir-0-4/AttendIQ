@@ -110,11 +110,17 @@ public class AttendIQProperties {
 
     public static class Mail {
         private String from = "noreply@attendiq.local";
+        private String provider = "smtp";
+        private String resendApiKey = "";
         private boolean enabled = false;
         private int invitationTtlMinutes = 1440;
 
         public String getFrom() { return from; }
         public void setFrom(String from) { this.from = from; }
+        public String getProvider() { return provider; }
+        public void setProvider(String provider) { this.provider = provider; }
+        public String getResendApiKey() { return resendApiKey; }
+        public void setResendApiKey(String resendApiKey) { this.resendApiKey = resendApiKey; }
         public boolean isEnabled() { return enabled; }
         public void setEnabled(boolean enabled) { this.enabled = enabled; }
         public int getInvitationTtlMinutes() { return invitationTtlMinutes; }

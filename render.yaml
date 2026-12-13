@@ -52,6 +52,12 @@ services:
         sync: false
       - key: MAIL_ENABLED
         value: "false"
+      - key: MAIL_PROVIDER
+        value: resend
+      - key: MAIL_FROM
+        value: noreply@attendiq.local
+      - key: RESEND_API_KEY
+        sync: false
 
   - type: web
     name: attendiq-ai-service

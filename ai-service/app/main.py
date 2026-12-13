@@ -82,7 +82,7 @@ async def verify_liveness(
 async def recognize_class(
     image: UploadFile = File(...),
     known_encodings: str = Form(...),
-    threshold: float = Form(0.55, ge=0.55, le=1.0),
+    threshold: float = Form(0.42, ge=0.36, le=1.0),
 ):
     return await run_in_threadpool(face_engine.recognize_class, await read_upload(image), known_encodings, threshold)
 

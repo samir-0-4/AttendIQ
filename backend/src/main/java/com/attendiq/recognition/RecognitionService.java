@@ -378,7 +378,7 @@ public class RecognitionService {
                 .orElseThrow(() -> new ResourceNotFoundException("Lecture session not found"));
         sessionAccess.requireStaff(session);
         sessionAccess.requireOpenCheckIn(session);
-        if (!Double.isFinite(threshold) || threshold < 0.55 || threshold > 1 || image.isEmpty()) {
+        if (!Double.isFinite(threshold) || threshold < 0.36 || threshold > 1 || image.isEmpty()) {
             throw new BusinessException("Upload a classroom photo and use a valid similarity threshold.");
         }
         rateLimitService.checkLimit("classroom-recognition:" + principal.getId(), 12, 60);

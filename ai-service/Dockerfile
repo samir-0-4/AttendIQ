@@ -10,7 +10,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY app ./app
 COPY scripts ./scripts
-RUN mkdir -p /app/models && useradd -m attendiq && chown -R attendiq:attendiq /app
+RUN python scripts/download_models.py && mkdir -p /app/models && useradd -m attendiq && chown -R attendiq:attendiq /app
 USER attendiq
 EXPOSE 8000
 HEALTHCHECK --interval=15s --timeout=5s --retries=5 CMD curl -fsS "http://localhost:${PORT:-8000}/health" || exit 1

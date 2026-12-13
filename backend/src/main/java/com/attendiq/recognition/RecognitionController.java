@@ -91,7 +91,7 @@ public class RecognitionController {
     public ApiResponse<RecognitionService.ClassroomRecognitionPreviewDto> classroomPhoto(
             @RequestParam("lectureSessionId") Long lectureSessionId,
             @RequestParam("image") MultipartFile image,
-            @RequestParam(value = "threshold", defaultValue = "0.55") double threshold
+            @RequestParam(value = "threshold", defaultValue = "0.42") double threshold
     ) throws Exception {
         return ApiResponse.ok(recognitionService.recognizeClassroomPhoto(lectureSessionId, image, threshold));
     }

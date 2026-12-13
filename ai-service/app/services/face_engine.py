@@ -2,6 +2,7 @@ import os
 import io
 import json
 import logging
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -43,7 +44,9 @@ class FaceEngine:
         )
         self.face_cascade = None
         self.eye_cascade = None
+        self.yunet = None
         self.sface = None
+        self._onnx_lock = threading.Lock()
 
         if CV2_AVAILABLE:
             face_xml = os.path.join(cv2.data.haarcascades, "haarcascade_frontalface_default.xml")
@@ -55,7 +58,9 @@ class FaceEngine:
             if self.use_onnx:
                 try:
                     self.sface = cv2.FaceRecognizerSF.create(str(self.sface_path), "")
-                    cv2.FaceDetectorYN.create(str(self.yunet_path), "", (320, 320))
+                    self.yunet = cv2.FaceDetectorYN.create(
+                        str(self.yunet_path), "", (320, 320), score_threshold=0.75, nms_threshold=0.3
+                    )
                 except Exception as exc:
                     logger.warning("Failed to load face models: %s", exc)
                     self.use_onnx = False
@@ -99,11 +104,10 @@ class FaceEngine:
     def _detect_faces(self, img) -> list[tuple[list[int], Any]]:
         """Returns list of ([x, y, w, h], raw_yunet_row_or_None)."""
         h, w = img.shape[:2]
-        if self.use_onnx:
-            detector = cv2.FaceDetectorYN.create(
-                str(self.yunet_path), "", (w, h), score_threshold=0.75, nms_threshold=0.3
-            )
-            _, faces = detector.detect(img)
+        if self.use_onnx and self.yunet is not None:
+            with self._onnx_lock:
+                self.yunet.setInputSize((w, h))
+                _, faces = self.yunet.detect(img)
             results = []
             if faces is not None:
                 for f in faces:
@@ -119,8 +123,9 @@ class FaceEngine:
 
     def _extract_embedding(self, img, bbox: list[int], raw_face=None) -> list[float]:
         if self.use_onnx and self.sface is not None and raw_face is not None:
-            aligned = self.sface.alignCrop(img, raw_face)
-            feat = self.sface.feature(aligned)
+            with self._onnx_lock:
+                aligned = self.sface.alignCrop(img, raw_face)
+                feat = self.sface.feature(aligned)
             vec = feat.flatten().astype(np.float32)
             norm = np.linalg.norm(vec)
             if norm > 0:
@@ -335,7 +340,8 @@ class FaceEngine:
                 model_version=self.model_version,
             )
 
-        matched = best_sim >= settings.face_match_threshold
+        threshold = settings.face_match_threshold if self.use_onnx else max(settings.face_match_threshold, 0.55)
+        matched = best_sim >= threshold
         if not matched:
             return VerifyFaceResponse(
                 verified=False, matched=False, liveness_passed=False, confidence=max(0.0, round(best_sim, 4)),

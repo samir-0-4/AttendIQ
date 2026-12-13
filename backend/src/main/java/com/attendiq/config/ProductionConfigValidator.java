@@ -19,8 +19,10 @@ public class ProductionConfigValidator {
 
     @PostConstruct
     void validate() {
-        boolean isProd = Arrays.asList(environment.getActiveProfiles()).contains("prod");
-        if (!isProd) return;
+        var active = Arrays.asList(environment.getActiveProfiles());
+        boolean requireStrongSecrets = active.contains("prod")
+                || (active.contains("demo") && properties.isCookieSecure());
+        if (!requireStrongSecrets) return;
 
         String jwtSecret = properties.getJwt().getSecret();
         if (jwtSecret == null || jwtSecret.length() < 48 || jwtSecret.contains("dev-only")) {

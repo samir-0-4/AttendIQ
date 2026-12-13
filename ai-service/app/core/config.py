@@ -11,7 +11,7 @@ class Settings(BaseSettings):
     models_dir: str = "./models"
     max_image_bytes: int = 10 * 1024 * 1024
     max_image_pixels: int = 8_000_000
-    face_match_threshold: float = 0.55
+    face_match_threshold: float = 0.38
     min_blur_variance: float = 35.0
     min_brightness: float = 35.0
     max_brightness: float = 235.0

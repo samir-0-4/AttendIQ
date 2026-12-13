@@ -45,7 +45,7 @@ springdoc:
 management:
   health:
     mail:
-      enabled: ${MAIL_ENABLED:false}
+      enabled: ${SMTP_HEALTH_ENABLED:false}
   endpoints:
     web:
       exposure:
