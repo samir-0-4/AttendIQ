@@ -1,9 +1,9 @@
-node_modules
-dist
-.vite
-test-results
-playwright-report
-coverage
+/node_modules
+/dist
+/.vite
+/test-results
+/playwright-report
+/coverage
 *.tsbuildinfo
-.env
-.env.*
+/.env
+/.env.*

@@ -92,13 +92,22 @@ export function LandingPage() {
             >
               Try Attendance Calculator
             </Link>
-            {(import.meta.env.DEV || import.meta.env.VITE_DEMO_MODE === 'true') && (
-              <Link
-                to="/login"
-                className="inline-flex items-center gap-2 rounded-lg border border-brand-200 bg-brand-50 px-5 py-2.5 text-sm font-medium text-brand-700 hover:bg-brand-100 dark:border-brand-800 dark:bg-brand-950/60 dark:text-brand-300"
-              >
-                Explore Demo
-              </Link>
+            {(import.meta.env.DEV || import.meta.env.VITE_DEMO_MODE === 'true' || Boolean(import.meta.env.VITE_DEMO_URL)) && (
+              import.meta.env.VITE_DEMO_URL ? (
+                <a
+                  href={`${import.meta.env.VITE_DEMO_URL.replace(/\/+$/, '')}/login`}
+                  className="inline-flex items-center gap-2 rounded-lg border border-brand-200 bg-brand-50 px-5 py-2.5 text-sm font-medium text-brand-700 hover:bg-brand-100 dark:border-brand-800 dark:bg-brand-950/60 dark:text-brand-300"
+                >
+                  Explore Demo
+                </a>
+              ) : (
+                <Link
+                  to="/login"
+                  className="inline-flex items-center gap-2 rounded-lg border border-brand-200 bg-brand-50 px-5 py-2.5 text-sm font-medium text-brand-700 hover:bg-brand-100 dark:border-brand-800 dark:bg-brand-950/60 dark:text-brand-300"
+                >
+                  Explore Demo
+                </Link>
+              )
             )}
           </div>
         </div>

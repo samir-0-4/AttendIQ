@@ -1,5 +1,5 @@
-target
-storage
-.env
-.env.*
+/target
+/storage
+/.env
+/.env.*
 *.log
