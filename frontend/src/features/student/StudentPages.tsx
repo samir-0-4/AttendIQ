@@ -261,20 +261,38 @@ export function StudentCheckInPage() {
     nonce: string;
     challengeType: string;
     instruction: string;
+    expiresAt?: string;
     stream: MediaStream;
   } | null>(null);
   const [startingFaceChallenge, setStartingFaceChallenge] = useState(false);
   const [faceCameraReady, setFaceCameraReady] = useState(false);
   const [verifying, setVerifying] = useState(false);
+  const [capturePhase, setCapturePhase] = useState<'idle' | 'ready' | 'baseline' | 'action' | 'submitting'>('idle');
+  const [captureStep, setCaptureStep] = useState({ current: 0, total: 0 });
+  const [lastFeedback, setLastFeedback] = useState<{ ok: boolean; message: string } | null>(null);
 
   const qrVideoRef = useRef<HTMLVideoElement | null>(null);
   const faceVideoRef = useRef<HTMLVideoElement | null>(null);
   const faceRequestRef = useRef<AbortController | null>(null);
+  const captureRunningRef = useRef(false);
 
   const sessionsQuery = useQuery({
     queryKey: ['lecture-sessions', 'upcoming'],
     queryFn: async () => unwrap<LectureSession[]>(await api.get('/lecture-sessions', { params: { upcoming: true } })),
     refetchInterval: 15_000,
+  });
+
+  const consentQuery = useQuery({
+    queryKey: ['recognition', 'consent'],
+    queryFn: async () =>
+      unwrap<{
+        studentId: number;
+        consented: boolean;
+        faceEnrolled: boolean;
+        modelVersion: string | null;
+        automaticCheckInAllowed?: boolean;
+      }>(await api.get('/recognition/consent')),
+    enabled: !demoMode,
   });
 
   const openSessions = (sessionsQuery.data ?? []).filter((s) => s.checkInAvailable);
@@ -350,13 +368,20 @@ export function StudentCheckInPage() {
   const closeFaceCamera = () => {
     faceRequestRef.current?.abort();
     faceRequestRef.current = null;
+    captureRunningRef.current = false;
     setStartingFaceChallenge(false);
     setFaceCameraReady(false);
+    setCapturePhase('idle');
+    setCaptureStep({ current: 0, total: 0 });
     setChallenge(null);
   };
 
   const startFaceChallenge = async () => {
     if (demoMode || !targetSessionId || faceRequestRef.current || verifying) return;
+    if (consentQuery.data && (!consentQuery.data.consented || !consentQuery.data.faceEnrolled || consentQuery.data.automaticCheckInAllowed === false)) {
+      return;
+    }
+    setLastFeedback(null);
     const request = new AbortController();
     faceRequestRef.current = request;
     setStartingFaceChallenge(true);
@@ -368,15 +393,18 @@ export function StudentCheckInPage() {
         return;
       }
       request.signal.addEventListener('abort', stopCamera, { once: true });
-      const ch = unwrap<{ nonce: string; challengeType: string; instruction: string }>(
+      const ch = unwrap<{ nonce: string; challengeType: string; instruction: string; expiresAt?: string }>(
         await api.post('/recognition/liveness/challenge', { lectureSessionId: targetSessionId }, { signal: request.signal }),
       );
       if (request.signal.aborted) return;
       setChallenge({ ...ch, stream });
+      setCapturePhase('ready');
       setStartingFaceChallenge(false);
     } catch (err) {
       if (request.signal.aborted) return;
-      addToast({ title: 'Cannot start verification', description: extractErrorMessage(err), variant: 'error' });
+      const msg = extractErrorMessage(err);
+      setLastFeedback({ ok: false, message: msg });
+      addToast({ title: 'Cannot start verification', description: msg, variant: 'error' });
       closeFaceCamera();
     }
   };
@@ -384,29 +412,44 @@ export function StudentCheckInPage() {
   const captureAndVerifyFrames = async () => {
     const request = faceRequestRef.current;
     const video = faceVideoRef.current;
-    if (!challenge || !request || !video?.videoWidth || !faceCameraReady || verifying) return;
+    if (!challenge || !request || !video?.videoWidth || !faceCameraReady || verifying || captureRunningRef.current) return;
+    captureRunningRef.current = true;
     setVerifying(true);
     try {
+      const totalFrames = challenge.challengeType === 'BLINK' || challenge.challengeType === 'BLINK_AND_TURN' ? 6 : 5;
+      const intervalMs = challenge.challengeType === 'BLINK' || challenge.challengeType === 'BLINK_AND_TURN' ? 250 : 350;
       const frames: Blob[] = [];
       const canvas = document.createElement('canvas');
       canvas.width = 480;
       canvas.height = 360;
       const ctx = canvas.getContext('2d')!;
-      for (let i = 0; i < 3; i++) {
+
+      setCapturePhase('baseline');
+      setCaptureStep({ current: 1, total: totalFrames });
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      const firstBlob = await new Promise<Blob | null>((res) => canvas.toBlob(res, 'image/jpeg', 0.9));
+      if (!firstBlob) throw new Error('A camera frame could not be captured. Start a new challenge to try again.');
+      frames.push(firstBlob);
+
+      setCapturePhase('action');
+      for (let i = 1; i < totalFrames; i++) {
+        await new Promise((r) => setTimeout(r, intervalMs));
         if (request.signal.aborted) return;
+        setCaptureStep({ current: i + 1, total: totalFrames });
         ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
         const blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, 'image/jpeg', 0.9));
         if (!blob) throw new Error('A camera frame could not be captured. Start a new challenge to try again.');
         frames.push(blob);
-        if (i < 2) await new Promise((r) => setTimeout(r, 450));
       }
       if (request.signal.aborted) return;
+      setCapturePhase('submitting');
       challenge.stream.getTracks().forEach((track) => track.stop());
       const fd = new FormData();
       fd.append('nonce', challenge.nonce);
       frames.forEach((b, idx) => fd.append('frames', b, `frame_${idx}.jpg`));
       const res = unwrap<{ verified: boolean; message: string }>(await api.post('/recognition/live-verify', fd));
       if (request.signal.aborted) return;
+      setLastFeedback({ ok: res.verified, message: res.message });
       if (res.verified) {
         addToast({ title: 'Verified!', description: res.message, variant: 'success' });
         qc.invalidateQueries({ queryKey: ['student'] });
@@ -418,6 +461,7 @@ export function StudentCheckInPage() {
       const description = isServiceUnavailable(err)
         ? 'The result could not be confirmed. Check your attendance before starting a new challenge.'
         : extractErrorMessage(err);
+      setLastFeedback({ ok: false, message: description });
       addToast({ title: 'Verification error', description, variant: 'error' });
     } finally {
       if (!request.signal.aborted) {
@@ -426,6 +470,15 @@ export function StudentCheckInPage() {
       }
     }
   };
+
+  useEffect(() => {
+    if (!challenge || !faceCameraReady || verifying || captureRunningRef.current) return;
+    const autoStart = window.setTimeout(() => {
+      void captureAndVerifyFrames();
+    }, 900);
+    return () => window.clearTimeout(autoStart);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [challenge?.nonce, faceCameraReady]);
 
   return (
     <div className="mx-auto max-w-3xl space-y-6">
@@ -489,12 +542,54 @@ export function StudentCheckInPage() {
             ))}
           </Select>
 
+          {lastFeedback && !challenge && (
+            <div
+              role="status"
+              className={`rounded-lg border p-3 text-xs font-medium ${
+                lastFeedback.ok
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-200'
+                  : 'border-red-200 bg-red-50 text-red-900 dark:border-red-900 dark:bg-red-950/30 dark:text-red-200'
+              }`}
+            >
+              {lastFeedback.message}
+            </div>
+          )}
+
           {challenge ? (
             <div className="space-y-3">
               <div className="rounded-lg border border-brand-200 bg-brand-50 p-3 text-xs font-medium text-brand-900 dark:border-brand-900 dark:bg-brand-950/30 dark:text-brand-200">
-                Challenge ({challenge.challengeType}): {challenge.instruction}
+                <p className="font-semibold">
+                  Challenge ({challenge.challengeType}): {challenge.instruction}
+                </p>
+                {faceCameraReady && (
+                  <p className="mt-1">
+                    {capturePhase === 'ready' && 'Camera ready — keep your face centered looking straight ahead (auto-starting in 1s)…'}
+                    {capturePhase === 'baseline' && `Step 1 of 2: Look straight ahead inside the oval guide (${captureStep.current}/${captureStep.total})`}
+                    {capturePhase === 'action' && (
+                      <>
+                        {challenge.challengeType === 'HEAD_RIGHT' && `Step 2 of 2: Turn your head slightly RIGHT → (${captureStep.current}/${captureStep.total})`}
+                        {challenge.challengeType === 'HEAD_LEFT' && `Step 2 of 2: ← Turn your head slightly LEFT (${captureStep.current}/${captureStep.total})`}
+                        {challenge.challengeType === 'BLINK' && `Step 2 of 2: Blink naturally 1–2 times now (${captureStep.current}/${captureStep.total})`}
+                        {challenge.challengeType === 'BLINK_AND_TURN' && `Step 2 of 2: Blink once and turn slightly (${captureStep.current}/${captureStep.total})`}
+                      </>
+                    )}
+                    {capturePhase === 'submitting' && 'Analyzing identity and liveness sequence…'}
+                  </p>
+                )}
               </div>
-              <video ref={faceVideoRef} autoPlay playsInline muted onCanPlay={() => setFaceCameraReady(true)} className="aspect-video w-full rounded-lg bg-slate-950" />
+              <div className="relative overflow-hidden rounded-lg bg-slate-950">
+                <video
+                  ref={faceVideoRef}
+                  autoPlay
+                  playsInline
+                  muted
+                  onCanPlay={() => setFaceCameraReady(true)}
+                  className="aspect-video w-full -scale-x-100 rounded-lg bg-slate-950 object-cover"
+                />
+                <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+                  <div className="h-44 w-36 rounded-full border-2 border-dashed border-white/75 shadow-[0_0_0_9999px_rgba(15,23,42,0.22)]" />
+                </div>
+              </div>
               {!faceCameraReady && <p role="status" className="text-sm">Waiting for the camera preview…</p>}
               <div className="flex flex-wrap gap-2">
                 <Button onClick={captureAndVerifyFrames} disabled={!faceCameraReady || verifying}>
@@ -510,6 +605,33 @@ export function StudentCheckInPage() {
             </div>
           ) : demoMode ? (
             <p className="text-sm text-slate-600 dark:text-slate-400">Face check-in is available in the production portal. The public demo uses sample attendance.</p>
+          ) : consentQuery.isPending ? (
+            <p role="status" className="text-sm text-slate-500">Checking biometric consent and enrollment status…</p>
+          ) : consentQuery.isError ? (
+            <p role="alert" className="text-sm text-red-600">
+              Could not load biometric consent status. <button type="button" className="underline" onClick={() => consentQuery.refetch()}>Retry</button> or use Dynamic QR.
+            </p>
+          ) : consentQuery.data && consentQuery.data.automaticCheckInAllowed === false ? (
+            <div className="space-y-3 rounded-lg border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
+              <p className="font-semibold">Automatic 2D webcam check-in is restricted by institution policy</p>
+              <p>Standard 2D webcams cannot reliably stop clean pre-recorded video replays. Please check in using Dynamic QR or manual/teacher-confirmed classroom attendance.</p>
+              <Button size="sm" variant="outline" onClick={() => setTab('qr')}>Switch to Dynamic QR</Button>
+            </div>
+          ) : consentQuery.data && !consentQuery.data.consented ? (
+            <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50 p-4 text-xs dark:border-slate-800 dark:bg-slate-950">
+              <p className="font-semibold">Biometric consent is required before live face verification</p>
+              <p className="text-slate-600 dark:text-slate-400">Explicit opt-in consent and face enrollment are managed on Biometrics &amp; Privacy. Non-biometric Dynamic QR check-in is always available.</p>
+              <div className="flex flex-wrap gap-2">
+                <Link to="/student/biometrics"><Button size="sm">Open Biometrics &amp; Privacy</Button></Link>
+                <Button size="sm" variant="outline" onClick={() => setTab('qr')}>Use Dynamic QR Instead</Button>
+              </div>
+            </div>
+          ) : consentQuery.data && !consentQuery.data.faceEnrolled ? (
+            <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50 p-4 text-xs dark:border-slate-800 dark:bg-slate-950">
+              <p className="font-semibold">Face enrollment needed</p>
+              <p className="text-slate-600 dark:text-slate-400">Your biometric consent is active, but no face samples are enrolled yet.</p>
+              <Link to="/student/biometrics"><Button size="sm">Enroll Face Samples</Button></Link>
+            </div>
           ) : (
             <Button disabled={!targetSessionId} onClick={startFaceChallenge}>
               Start Liveness Challenge
@@ -690,7 +812,7 @@ export function StudentBiometricsPage() {
                   </Button>
                 )}
               </div>
-              <video ref={videoRef} autoPlay playsInline muted className={webcamActive ? 'max-h-64 rounded-lg border border-slate-200 dark:border-slate-800' : 'hidden'} />
+              <video ref={videoRef} autoPlay playsInline muted className={webcamActive ? 'max-h-64 -scale-x-100 rounded-lg border border-slate-200 dark:border-slate-800' : 'hidden'} />
             </div>
 
             <form onSubmit={handleEnroll} className="space-y-3 border-t border-slate-100 pt-3 dark:border-slate-800/70">

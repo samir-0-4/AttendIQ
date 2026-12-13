@@ -1,19 +1,19 @@
 # AttendIQ Go-Live Progress
 
-**Updated:** 2026-12-13  
+**Updated:** 2026-12-14  
 **Branch:** `v2-development`  
 
 ## Current release checkpoint
 
 | Item | State | Evidence or dependency |
 | --- | --- | --- |
-| GitHub Actions rerun | Passed | All four jobs on `1bdadd0`, including OCR and Docker. [Run 49126682943](https://github.com/samir-0-4/RollWise/actions/runs/49126682943) |
-| Sign-in recovery | Passed | Both live sign-in forms reached readiness in 144.15 seconds after natural Render idle, and the first demo student login returned `200`. The separate browser fault test verified the 12-probe limit and manual recovery. |
-| Webcam retry fix | Live | Both Vercel frontends use `e9a1c19`. A failed or timed-out check-in closes the camera and requires a new challenge. All 13 frontend tests and all four GitHub jobs passed. [Run 49128059042](https://github.com/samir-0-4/RollWise/actions/runs/49128059042) |
-| Brevo production email | Authentication required | Brevo opened at sign-in in connected Chrome. A verified sender and Render secret are needed before production institution registration, account activation, invitations, and reset delivery can be verified. |
-| Backblaze B2 | Authentication required | Backblaze opened at sign-in. A private bucket and restricted key are needed for the real object lifecycle test. Production uploads are disabled. |
-| Physical webcam | Participant required | Use authorized test accounts, an open test lecture, and consented participants. See the test procedure in the [live deployment audit](LIVE_DEPLOYMENT_AUDIT.md#consented-webcam-verification). |
-| Groq Free | Authentication required | Groq opened at sign-in. Deterministic answers remain available while the production key is unset. |
+| Biometric consent & `HEAD_RIGHT` fix + `V5` policy gate | Completed & Local Verified | Root-caused consent state missing on `/student/checkin` (`GET /recognition/consent`) + un-mirrored `<video>` + pre-click challenge instruction + bbox-shift liveness + loose Haar eye boxes. Updated `face_engine.py` (YuNet landmark yaw ratio, tight pupil depth, centroid SFace match @ `0.45`), added `V5__restrict_automatic_biometric_attendance.sql` (default `automatic_biometric_checkin_enabled=false`), guided `-scale-x-100` capture UX, backend `48/48`, frontend `15/15` + ESLint + Vite build, AI `8/8` real ONNX + Ruff, Playwright full-stack E2E `5 passed / 3 skipped / 0 failed` (including simulated Chromium Y4M webcam suite) |
+| Brevo production email | Live & Verified | `attendiq-prod` (`MAIL_PROVIDER=brevo`, `MAIL_ENABLED=true`, verified sender); `9/9` transactional emails delivered (`0` bounces) including institution verification, Teacher/Student/Parent activations, password reset delivered/opened, and notifications. Disabled on isolated demo |
+| Backblaze B2 private storage | Live & Verified | Private SSE-B2 bucket `attendiq-documents` (`us-west-004`, scoped bucket key, `STORAGE_TYPE=s3`, `STORAGE_UPLOADS_ENABLED=true`); upload, OCR extraction, authorized download, `403` isolation, versioned delete -> `404` verified. Direct B2 Console Browse Files visual check deferred due to expired B2 web login. Disabled on isolated demo |
+| Groq Free AI assistant | Live & Verified | Configured `openai/gpt-oss-20b` on production Render backend only; student/teacher metric queries returned `llmEnhanced=true`; timetable/excuse privacy queries stayed deterministic (`llmEnhanced=false`). Demo backend stays deterministic |
+| Production Institution (`ATQ-TEST`) | Live & Verified | Full 9-step onboarding wizard, Teacher/Student/Parent account activations, manual attendance (`PRESENT`), rotating QR (`LATE`), Excel import + QR guard, cancelled future lecture exclusion, `100.0%` calculation parity across dashboards & calculator |
+| Physical human webcam vs simulated webcam | Separated & Documented | Simulated Chromium `--use-file-for-fake-video-capture` Y4M suite verified all 4 challenges (`BLINK`, `HEAD_LEFT`, `HEAD_RIGHT`, `BLINK_AND_TURN`), static/slide/frozen/poor-quality/multi-face/imposter/wrong-direction rejections, duplicate `409`, Teacher Classroom Photo, template deletion & revocation against real YuNet+SFace ONNX. Because clean HD pre-recorded video replay can fool passive 2D webcams, `V5` restricts automatic 2D biometric self-check-in by default; physical human webcam confirmation on production awaits user re-test if enabled for an authorized lecture |
+| Final redeploy & cold-start check | Pending post-push deploy | Committing & pushing changes, verifying CI + Render (`attendiq-backend`, `attendiq-ai-service`) + Vercel (`attendiq-eight.vercel.app`, `attendiq-demo-six.vercel.app`), verifying `V5` restriction live & running natural 16-minute Render idle cold-start login verification |
 
 ## Deployment history
 

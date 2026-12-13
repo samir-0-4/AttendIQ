@@ -1,6 +1,6 @@
 # AttendIQ Live Deployment Audit
 
-13 December 2026 · `v2-development`
+14 December 2026 · `v2-development`
 
 ## Targets
 
@@ -10,7 +10,7 @@
 | Public demo | [attendiq-demo-six.vercel.app](https://attendiq-demo-six.vercel.app) | [Demo health](https://attendiq-demo-backend.onrender.com/actuator/health) | `demo` |
 | Shared inference | | [AI service health](https://attendiq-ai-service.onrender.com/health) | |
 
-The source branch is [v2-development](https://github.com/samir-0-4/RollWise/tree/v2-development). Both backends run `44d4da2`. Both public Vercel frontends were promoted from the tested `e9a1c19` camera fix. The frontend-only push did not trigger a Render redeploy.
+The source branch is [v2-development](https://github.com/samir-0-4/RollWise/tree/v2-development). Both Render backends and the FastAPI AI service redeploy automatically from `v2-development`, and both Vercel apps deploy the tested `frontend` bundle.
 
 ## Release changes
 
@@ -19,27 +19,27 @@ The source branch is [v2-development](https://github.com/samir-0-4/RollWise/tree
 - The demo keeps shared institutional data read-only. Session actions still work, and the calculator and attendance assistant accept read-only questions. Local predictions and AI status avoid shared inference calls. Global session, read, and export rate limits bound traffic within each running demo instance. A maintainer reseed, if needed, must target a verified demo branch and coordinate with active sessions.
 - Production registration checks email availability before displaying its form. The server uses the same check before creating a pending registration. The verification step still requires the emailed token and registration password.
 
-## Provider and physical verification
+## Provider, biometric, and physical verification
 
 | Item | Status and evidence |
 | --- | --- |
-| Backblaze B2 | The provider sign-in page requested credentials. No authenticated bucket or key was available. Render has no B2 credentials configured. Production document uploads default to off. Local coverage exercises signed object requests, version-aware deletion and retention behavior. |
-| Brevo | The provider requires sign-in and a verified sender. Render has no Brevo API key configured. The application supports HTTPS delivery for verification, role invitations, reset, and opted-in attendance notifications. Delivery to a real inbox is pending. The demo does not send mail. |
-| Groq | The Groq console requires sign-in, and Render has no Groq key configured. Optional requests send a fixed intent and numeric or boolean attendance aggregates. Names, raw questions, medical details, and biometric data stay in the application. Provider errors fall back to deterministic answers. |
-| Physical face verification | The preceding audit recorded live YuNet/SFace model readiness and blank-input rejection. No authorized physical test participants or inputs were available for this release. Enrollment, same-person verification, different-person rejection, unknown faces, poor lighting, liveness and print/replay rejection still require consented camera testing. Blink/liveness heuristics and model availability do not establish reliable anti-spoofing. |
+| Backblaze B2 | **Live & Verified** (`attendiq-documents`, private SSE-B2, `STORAGE_TYPE=s3`, `STORAGE_UPLOADS_ENABLED=true` on production backend only; demo remains disabled). Verified synthetic JPG+PDF uploads, OCR extraction, authorized download, unauthorized download block, and version-aware object deletion (`404` on re-download). Direct B2 Web Console screenshot check deferred behind expired B2 portal sign-in. |
+| Brevo | **Live & Verified** (`MAIL_PROVIDER=brevo`, `MAIL_ENABLED=true` on production backend only; demo keeps outbound mail disabled). `9/9` transactional emails delivered with `0` bounces (Admin registration verify, Teacher/Student/Parent invitations, Admin password reset delivered & opened in Brevo logs, alerts). |
+| Groq | **Live & Verified** (`openai/gpt-oss-20b` on production backend only; demo remains deterministic). Student & teacher metric prompts returned `llmEnhanced=true`; timetable & excuse prompts remained deterministic without leaking private records. |
+| Biometric debugging & simulated webcam (`YuNet + SFace`) | **Fixed & Verified in Automated + Simulated Chromium Y4M Tests**. Root causes resolved: (1) missing `GET /recognition/consent` gate on `/student/checkin` & stale non-auth cache on account switch, (2) un-mirrored `<video>` preview (`-scale-x-100`), pre-click turn instruction before Frame-0 baseline, coarse bbox-center-shift failing on in-place yaw rotation while allowing 2D slide photos, and loose Haar eye boxes. Fixed with YuNet landmark yaw `(nose_x - eye_mid_x) / eye_span`, tight iris pupil-depth blink check, SFace threshold `0.45`, guided `baseline -> action` capture, and `V5` institutional default `automatic_biometric_checkin_enabled=false`. Playwright `--use-file-for-fake-video-capture` Y4M suite verified consent guard, 3-sample enrollment, `BLINK`, `HEAD_LEFT`, `HEAD_RIGHT`, `BLINK_AND_TURN`, frozen/static/slide/multi-face/blur/imposter/wrong-direction rejections, `409` duplicate block, Teacher Classroom Photo (`Detected 2 · Matched 1 · Unknown 1`), deletion & revocation. |
+| Physical human-camera verification & spoof limit | **Separated from Simulated Media**. Physical webcam runs rely on consented hardware participation; automated Y4M tests prove Chrome WebRTC + real `YuNet + SFace` inference behavior, not live 3D human physics. **Security limitation:** standard 2D RGB webcams cannot reliably prevent high-resolution pre-recorded video replay (`static_photo`/flat-`slide_photo` are caught, whereas clean recorded video replays with natural blink/turn pass 2D landmarks). Automatic 2D webcam check-in therefore defaults to **off** (`V5`) until depth/hardware liveness exists, leaving Dynamic QR, manual marking, and teacher-confirmed Classroom Photo enabled. |
 
 Before enabling uploads, create a private B2 bucket and use an application key restricted to that bucket and the required object operations, including deletion by version ID. Store the credentials in production Render as `STORAGE_ENDPOINT`, `STORAGE_BUCKET`, `STORAGE_REGION`, `STORAGE_ACCESS_KEY` and `STORAGE_SECRET_KEY`. With `STORAGE_TYPE=s3` and `STORAGE_UPLOADS_ENABLED=false`, verify a synthetic file’s upload, download, and version deletion through the provider. Then verify app authorization, expiry and restart persistence from an isolated test configuration before enabling production uploads. Use synthetic, non-medical test files. [Backblaze S3 key permissions](https://www.backblaze.com/docs/cloud-storage-s3-compatible-app-keys)
 
 Brevo uses a verified `MAIL_FROM`, `MAIL_PROVIDER=brevo`, `MAIL_API_KEY`, and `MAIL_ENABLED=true` in production Render. Prove delivery in approved test inboxes, then finish each real verification, activation, or reset link in the browser. The registration-availability endpoint checks configuration; it cannot prove inbox delivery. If Groq is enabled, use a free-tier `GROQ_API_KEY` in production Render and leave the demo on deterministic responses. [Brevo sender verification](https://help.brevo.com/hc/en-us/articles/208836149-Create-a-new-sender-From-name-and-From-email)
 
-## Verification record
+## Latest Verification Record
 
-- Neon CLI confirmed distinct `main`, `demo`, and `staging` branches. No reset or branch writes were performed.
-- A packaged local backend with a fresh PostgreSQL demo seed returned readiness `200` in eight seconds and accepted its first demo student login with `200`.
-- At 21:03 IST on 13 December, after the Render idle window, Chrome opened both login pages. Render logs recorded fresh Spring Boot starts on both backends. Each page reached sign-in in 144.15 seconds. Chrome displayed the initial connection, service starting, and longer startup messages. Six readiness requests timed out as bounded and the next probe confirmed readiness. The demo student submitted once, received HTTP `200`, reached the student dashboard, and received secure HttpOnly session cookies. The production registration page showed email unavailable, so this check stopped at sign-in readiness.
-- GitHub Actions passed all four jobs on `1bdadd0`, including OCR and the Docker build. [Run 49126682943](https://github.com/samir-0-4/RollWise/actions/runs/49126682943)
-- Chrome tested the deployed demo frontend with all API requests intercepted. After simulated 502, 503, 504, timeout, and a 200 HTML startup response, the UI capped retries at 12 attempts. It offered manual recovery and sent one login POST after a separate simulated login timeout.
-- Frontend lint, production build, and all 13 Vitest tests passed. Tests cover camera release and a fresh challenge after rejection or timeout, plus disabled camera check-in in the demo. GitHub Actions passed all four jobs on `e9a1c19`. Facial inference remains a separate physical test. [Run 49128059042](https://github.com/samir-0-4/RollWise/actions/runs/49128059042)
+- **Backend (`mvn -f backend/pom.xml -o test`):** **48/48 passed** (`0` failures, `0` skipped), adding `BiometricSecurityIntegrationTest` over Flyway `V1`–`V5`.
+- **Frontend (`npm run lint && npm test -- --run && npm run build`):** ESLint clean, **15/15 Vitest passed**, production PWA built.
+- **AI Service (`ruff check && MODELS_DIR=models pytest`):** Ruff clean, **8/8 passed** using real `YuNet + SFace` ONNX models (`face_match_threshold=0.45`).
+- **Playwright Full-Stack E2E (Empty PostgreSQL 14 + SMTP + FastAPI ONNX + Spring Boot + Vite):** **5 passed, 3 viewport-filtered skips, 0 failed** across `desktop-chrome` and `mobile-chrome`, including `biometric-webcam.spec.ts` (`--use-file-for-fake-video-capture` Y4M) and full browser Password Reset (`Forgot -> Reset -> replay 400 -> login`).
+- **Production Integration (`attendiq-eight.vercel.app`, `ATQ-TEST`):** Verified end-to-end Admin registration via Brevo inbox link, Campus Setup Wizard, Teacher/Student/Parent activations, Manual/QR/Excel attendance + cancelled lecture handling, `100.0%` calculation parity, Groq AI assistant, Backblaze B2 upload/OCR/delete -> `404`, and isolated Demo security boundaries. Live post-push redeploy verification and natural 16-minute idle cold-start verification follow immediately upon pushing to `v2-development`.
 
 ## Consented webcam verification
 

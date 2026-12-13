@@ -154,6 +154,50 @@ class FaceEngine:
         return [round(float(v), 6) for v in vec.tolist()]
 
     @staticmethod
+    def _head_yaw_ratio(raw_face) -> float:
+        el = min(float(raw_face[4]), float(raw_face[6]))
+        er = max(float(raw_face[4]), float(raw_face[6]))
+        eye_span = max(8.0, er - el)
+        eye_mid_x = 0.5 * (el + er)
+        return (float(raw_face[8]) - eye_mid_x) / eye_span
+
+    @staticmethod
+    def _eye_pupil_depth(img, raw_face) -> float:
+        ex1, ey1 = float(raw_face[4]), float(raw_face[5])
+        ex2, ey2 = float(raw_face[6]), float(raw_face[7])
+        span = max(12.0, abs(ex2 - ex1))
+        rx = int(max(4, span * 0.12))
+        ry = int(max(3, span * 0.06))
+        gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY).astype(np.float32)
+        h, w = gray.shape
+        depths: list[float] = []
+        for ex, ey in ((int(ex1), int(ey1)), (int(ex2), int(ey2))):
+            patch = gray[max(0, ey - ry):min(h, ey + ry), max(0, ex - rx):min(w, ex + rx)]
+            cheek = gray[min(h - 4, ey + ry * 2):min(h, ey + ry * 4), max(0, ex - rx):min(w, ex + rx)]
+            if patch.size >= 9 and cheek.size >= 9:
+                depths.append(float(np.mean(cheek) - np.percentile(patch, 15)))
+        return float(np.mean(depths)) if depths else 0.0
+
+    @staticmethod
+    def _detect_blink(eye_counts: list[int], eye_depths: list[float]) -> bool:
+        n = max(len(eye_counts), len(eye_depths))
+        for i in range(n):
+            for j in range(i + 1, n):
+                for k in range(j + 1, n):
+                    if len(eye_counts) == n and eye_counts[i] > 0 and eye_counts[j] == 0 and eye_counts[k] > 0:
+                        return True
+                    if (
+                        len(eye_depths) == n
+                        and eye_depths[i] >= 22.0
+                        and eye_depths[k] >= 22.0
+                        and eye_depths[j] <= eye_depths[i] * 0.52
+                        and eye_depths[j] <= eye_depths[k] * 0.58
+                        and (eye_depths[i] - eye_depths[j]) >= 14.0
+                    ):
+                        return True
+        return False
+
+    @staticmethod
     def _cosine_similarity(a: list[float], b: list[float]) -> float:
         va = np.array(a, dtype=np.float32)
         vb = np.array(b, dtype=np.float32)
@@ -296,8 +340,15 @@ class FaceEngine:
                     model_version=self.model_version,
                 )
 
+        ref_mat = np.array(reference_embeddings, dtype=np.float32)
+        centroid = np.mean(ref_mat, axis=0)
+        cnorm = float(np.linalg.norm(centroid))
+        ref_target = (centroid / cnorm).tolist() if cnorm > 0 else reference_embeddings[0]
+
         face_centers_x: list[float] = []
+        yaws: list[float] = []
         eye_counts: list[int] = []
+        eye_depths: list[float] = []
         frame_similarities: list[float] = []
         spoof_flags = 0
 
@@ -312,6 +363,9 @@ class FaceEngine:
             bbox, raw = faces[0]
             x, y, bw, bh = bbox
             face_centers_x.append((x + bw / 2.0) / max(1, img.shape[1]))
+            if raw is not None:
+                yaws.append(self._head_yaw_ratio(raw))
+                eye_depths.append(self._eye_pupil_depth(img, raw))
 
             # Passive screen/print heuristic: check extreme glare/moire or low texture sharpness
             crop = img[y:y + bh, x:x + bw]
@@ -328,7 +382,7 @@ class FaceEngine:
                 eye_counts.append(len(eyes))
 
             emb = self._extract_embedding(img, bbox, raw)
-            frame_similarities.append(max((self._cosine_similarity(emb, ref) for ref in reference_embeddings), default=-1.0))
+            frame_similarities.append(self._cosine_similarity(emb, ref_target))
 
         best_sim = min(frame_similarities)
 
@@ -350,18 +404,64 @@ class FaceEngine:
                 model_version=self.model_version,
             )
 
-        blink = any(first > 0 and middle == 0 and last > 0
-                    for first, middle, last in zip(eye_counts, eye_counts[1:], eye_counts[2:]))
-        delta = face_centers_x[-1] - face_centers_x[0]
+        uses_landmarks = len(yaws) == len(decoded)
+        if uses_landmarks and challenge_type in {"HEAD_LEFT", "HEAD_RIGHT", "BLINK_AND_TURN"} and abs(yaws[0]) > 0.35:
+            return VerifyFaceResponse(
+                verified=False, matched=True, liveness_passed=False, confidence=round(best_sim, 4),
+                anti_spoof_status="NEUTRAL_BASELINE_REQUIRED",
+                message="Face straight ahead into the center guide before moving so we can detect your head turn.",
+                model_version=self.model_version,
+            )
+
+        blink = self._detect_blink(eye_counts, eye_depths)
+        dx_deltas = [cx - face_centers_x[0] for cx in face_centers_x[1:]]
+        max_dx = max(dx_deltas, default=0.0)
+        min_dx = min(dx_deltas, default=0.0)
+
+        if uses_landmarks:
+            yaw_deltas = [yv - yaws[0] for yv in yaws[1:]]
+            max_yaw = max(yaw_deltas, default=0.0)
+            min_yaw = min(yaw_deltas, default=0.0)
+            # Turning physical left shifts nose toward camera viewer's right (+yaw); physical right shifts (-yaw).
+            # Requiring YuNet 3D nose-to-eye parallax rejects flat 2D photos slid horizontally.
+            turned_left = (
+                max_yaw >= 0.075
+                and (min_yaw > -0.075 or max_yaw > abs(min_yaw) * 1.35)
+                and max_dx >= -0.025
+            )
+            turned_right = (
+                min_yaw <= -0.075
+                and (max_yaw < 0.075 or abs(min_yaw) > max_yaw * 1.35)
+                and min_dx <= 0.025
+            )
+        else:
+            max_yaw = 0.0
+            min_yaw = 0.0
+            turned_left = max_dx >= 0.03 and min_dx > -0.03
+            turned_right = min_dx <= -0.03 and max_dx < 0.03
+
         liveness_passed = False
         if challenge_type == "BLINK":
             liveness_passed = blink
         elif challenge_type == "HEAD_LEFT":
-            liveness_passed = delta >= 0.03
+            liveness_passed = turned_left
         elif challenge_type == "HEAD_RIGHT":
-            liveness_passed = delta <= -0.03
+            liveness_passed = turned_right
         elif challenge_type == "BLINK_AND_TURN":
-            liveness_passed = blink and abs(delta) >= 0.03
+            liveness_passed = blink and (turned_left or turned_right)
+
+        logger.info(
+            "liveness challenge=%s onnx=%s sim=%.3f dx=[%.3f,%.3f] dyaw=[%.3f,%.3f] blink=%s passed=%s",
+            challenge_type,
+            uses_landmarks,
+            best_sim,
+            min_dx,
+            max_dx,
+            min_yaw,
+            max_yaw,
+            blink,
+            liveness_passed,
+        )
 
         if not liveness_passed:
             return VerifyFaceResponse(

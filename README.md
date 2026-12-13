@@ -19,7 +19,7 @@ AttendIQ is a multi-institution attendance platform evolved from the legacy `Rol
 
 Sign-in checks that the API and database are ready. A cold start can take several minutes on Render Free. When the check reaches its time limit, select **Try again** to check again.
 
-New institution registration requires a verification email. The production registration page displays email availability before accepting details. Medical document uploads stay disabled until private storage passes verification, and the attendance assistant can answer supported questions without a Groq key. Physical webcam testing uses consented participants in an authorized test institution. See the [live deployment audit](docs/LIVE_DEPLOYMENT_AUDIT.md) for results and the webcam test procedure.
+New institution registration requires a verification email delivered via Brevo (`MAIL_PROVIDER=brevo`). Medical document uploads use private S3-compatible Backblaze B2 storage (`STORAGE_TYPE=s3`), the AI attendance assistant supports free-tier Groq (`openai/gpt-oss-20b`) with deterministic fallback, and unsupervised 2D webcam automatic check-in defaults to restricted (`automatic_biometric_checkin_enabled=false` via Flyway `V5`) because 2D RGB cameras cannot reliably stop clean pre-recorded HD video replays. Dynamic QR, manual marking, and teacher-confirmed Classroom Photo remain enabled by default. See the [live deployment audit](docs/LIVE_DEPLOYMENT_AUDIT.md) for verified production results and biometric test distinctions.
 
 ---
 
@@ -70,7 +70,7 @@ Admin / Teacher / Student / Parent
 ## Project Structure
 
 ```text
-├── backend/       # Java 21 + Spring Boot 3.4 + Flyway (V1-V4) + Spring Security
+├── backend/       # Java 21 + Spring Boot 3.4 + Flyway (V1-V5) + Spring Security
 ├── ai-service/    # Python 3.13 + FastAPI + OpenCV + Tesseract + PyMuPDF + Scikit-learn
 ├── frontend/      # React + TypeScript + Vite + Tailwind + Playwright E2E + PWA
 ├── docs/          # Architecture, API, Database, Security, E2E & Deployment Docs

@@ -24,7 +24,6 @@ import org.springframework.web.multipart.MultipartFile;
 import java.math.BigDecimal;
 import java.security.SecureRandom;
 import java.time.Instant;
-import java.time.temporal.ChronoUnit;
 import java.util.*;
 
 @Service
@@ -42,6 +41,7 @@ public class RecognitionService {
     private final LectureSessionRepository sessionRepository;
     private final LectureSessionAccess sessionAccess;
     private final InstitutionSettingsRepository settingsRepository;
+    private final AttendanceRecordRepository attendanceRepository;
     private final AttendanceService attendanceService;
     private final AiClientService aiClientService;
     private final RateLimitService rateLimitService;
@@ -59,6 +59,7 @@ public class RecognitionService {
                               LectureSessionRepository sessionRepository,
                               LectureSessionAccess sessionAccess,
                               InstitutionSettingsRepository settingsRepository,
+                              AttendanceRecordRepository attendanceRepository,
                               AttendanceService attendanceService,
                               AiClientService aiClientService,
                               RateLimitService rateLimitService,
@@ -75,6 +76,7 @@ public class RecognitionService {
         this.sessionRepository = sessionRepository;
         this.sessionAccess = sessionAccess;
         this.settingsRepository = settingsRepository;
+        this.attendanceRepository = attendanceRepository;
         this.attendanceService = attendanceService;
         this.aiClientService = aiClientService;
         this.rateLimitService = rateLimitService;
@@ -83,7 +85,7 @@ public class RecognitionService {
         this.objectMapper = objectMapper;
     }
 
-    public record ConsentStatusDto(Long studentId, boolean consented, String consentVersion, Instant consentedAt, Instant revokedAt, boolean faceEnrolled, String modelVersion) {}
+    public record ConsentStatusDto(Long studentId, boolean consented, String consentVersion, Instant consentedAt, Instant revokedAt, boolean faceEnrolled, String modelVersion, boolean automaticCheckInAllowed) {}
     public record EnrollmentResultDto(Long enrollmentId, Long studentId, int sampleCount, BigDecimal qualityScore, String modelVersion, boolean duplicateWarning) {}
     public record LivenessChallengeDto(String nonce, LivenessChallenge.ChallengeType challengeType, Instant expiresAt, String instruction) {}
     public record LiveVerifyResultDto(boolean verified, boolean matched, boolean livenessPassed, double confidence, String antiSpoofStatus, String message, AttendanceService.AttendanceRecordDto attendance) {}
@@ -98,6 +100,9 @@ public class RecognitionService {
         Student student = resolveStudent(targetStudentId, principal.getRole(), principal.getId(), principal.getInstitutionId());
         BiometricConsent consent = consentRepository.findByStudentId(student.getId()).orElse(null);
         FaceEnrollment enrollment = enrollmentRepository.findTopByStudentIdAndActiveTrueOrderByCreatedAtDesc(student.getId()).orElse(null);
+        boolean autoAllowed = settingsRepository.findByInstitutionId(student.getInstitution().getId())
+                .map(InstitutionSettings::isAutomaticBiometricCheckInEnabled)
+                .orElse(false);
         return new ConsentStatusDto(
                 student.getId(),
                 consent != null && consent.isConsented(),
@@ -105,7 +110,8 @@ public class RecognitionService {
                 consent != null ? consent.getConsentedAt() : null,
                 consent != null ? consent.getRevokedAt() : null,
                 enrollment != null,
-                enrollment != null ? enrollment.getModelVersion() : null
+                enrollment != null ? enrollment.getModelVersion() : null,
+                autoAllowed
         );
     }
 
@@ -133,8 +139,11 @@ public class RecognitionService {
             consent.setRevokedAt(Instant.now());
             embeddingRepository.deleteByStudentId(student.getId());
             enrollmentRepository.deleteByStudentId(student.getId());
+            embeddingRepository.flush();
+            enrollmentRepository.flush();
         }
         consentRepository.save(consent);
+        consentRepository.flush();
         auditService.log(consented ? "BIOMETRIC_CONSENT_GRANTED" : "BIOMETRIC_CONSENT_REVOKED",
                 "STUDENT", String.valueOf(student.getId()), "SUCCESS", "Biometric consent updated");
 
@@ -147,6 +156,8 @@ public class RecognitionService {
         Student student = resolveStudent(targetStudentId, principal.getRole(), principal.getId(), principal.getInstitutionId());
         embeddingRepository.deleteByStudentId(student.getId());
         enrollmentRepository.deleteByStudentId(student.getId());
+        embeddingRepository.flush();
+        enrollmentRepository.flush();
         auditService.log("BIOMETRIC_DATA_DELETED", "STUDENT", String.valueOf(student.getId()), "SUCCESS",
                 "Deleted all stored face enrollments and embeddings");
     }
@@ -248,12 +259,31 @@ public class RecognitionService {
                 .orElseThrow(() -> new ResourceNotFoundException("Lecture session not found"));
 
         sessionAccess.requireStudentCheckIn(session, student);
+        InstitutionSettings settings = settingsRepository.findByInstitutionId(principal.getInstitutionId())
+                .orElseGet(InstitutionSettings::new);
+        if (!settings.isAutomaticBiometricCheckInEnabled()) {
+            throw new BusinessException("Automatic 2D webcam attendance is disabled by institution policy due to video-replay limitations. Use Dynamic QR or manual attendance.");
+        }
         requireConsent(student.getId());
+        var existingRecord = attendanceRepository.findByLectureSessionIdAndStudentId(session.getId(), student.getId())
+                .orElse(null);
+        if (existingRecord != null && existingRecord.getStatus() != AttendanceStatus.NOT_MARKED) {
+            throw new ConflictException("Your attendance is already recorded (" + existingRecord.getStatus().name() + ") for this lecture session.");
+        }
+        List<FaceEmbedding> activeEmbeddings = embeddingRepository.findByStudentIdAndEnrollmentActiveTrue(student.getId());
+        if (activeEmbeddings.isEmpty()) {
+            throw new BusinessException("Enroll your face in Biometrics & Privacy before live verification, or use QR attendance.");
+        }
+        String activeModel = activeFaceModel();
+        if (activeEmbeddings.stream().noneMatch(e -> activeModel.equals(e.getModelVersion()))) {
+            throw new BusinessException("Re-enroll your face samples for the active face model (" + activeModel + "), or use QR attendance.");
+        }
 
         LivenessChallenge.ChallengeType[] types = {
                 LivenessChallenge.ChallengeType.BLINK,
                 LivenessChallenge.ChallengeType.HEAD_LEFT,
-                LivenessChallenge.ChallengeType.HEAD_RIGHT
+                LivenessChallenge.ChallengeType.HEAD_RIGHT,
+                LivenessChallenge.ChallengeType.BLINK_AND_TURN
         };
         LivenessChallenge.ChallengeType chosen = types[RANDOM.nextInt(types.length)];
 
@@ -267,10 +297,10 @@ public class RecognitionService {
         challengeRepository.save(ch);
 
         String instruction = switch (chosen) {
-            case BLINK -> "Blink naturally 1–2 times while looking at the camera.";
-            case HEAD_LEFT -> "Face the camera when recording starts. Move slightly to your left and hold there.";
-            case HEAD_RIGHT -> "Face the camera when recording starts. Move slightly to your right and hold there.";
-            case BLINK_AND_TURN -> "Blink naturally and turn your head slightly.";
+            case BLINK -> "Look straight into the guide, then blink naturally 1–2 times during automatic capture.";
+            case HEAD_LEFT -> "Look straight ahead first, then turn your head slightly to your left during automatic capture.";
+            case HEAD_RIGHT -> "Look straight ahead first, then turn your head slightly to your right during automatic capture.";
+            case BLINK_AND_TURN -> "Look straight ahead first, then blink once and turn your head slightly left or right.";
         };
         return new LivenessChallengeDto(ch.getNonce(), chosen, ch.getExpiresAt(), instruction);
     }
@@ -283,6 +313,9 @@ public class RecognitionService {
 
         InstitutionSettings settings = settingsRepository.findByInstitutionId(principal.getInstitutionId())
                 .orElseGet(InstitutionSettings::new);
+        if (!settings.isAutomaticBiometricCheckInEnabled()) {
+            throw new BusinessException("Automatic 2D webcam attendance is disabled by institution policy due to video-replay limitations. Use Dynamic QR or manual attendance.");
+        }
         rateLimitService.checkLimit("live-verify:" + student.getId(),
                 Math.max(3, settings.getMaxBiometricAttemptsPerSession() * 3), 300);
 
@@ -301,6 +334,11 @@ public class RecognitionService {
         LectureSession session = ch.getLectureSession();
         sessionAccess.requireStudentCheckIn(session, student);
         requireConsent(student.getId());
+        var existingRecord = attendanceRepository.findByLectureSessionIdAndStudentId(session.getId(), student.getId())
+                .orElse(null);
+        if (existingRecord != null && existingRecord.getStatus() != AttendanceStatus.NOT_MARKED) {
+            throw new ConflictException("Your attendance is already recorded (" + existingRecord.getStatus().name() + ") for this lecture session.");
+        }
         if (session.getOpenedAt() != null && ch.getCreatedAt().isBefore(session.getOpenedAt())) {
             throw new BusinessException("The lecture was reopened. Request a new liveness challenge.");
         }
@@ -350,11 +388,7 @@ public class RecognitionService {
             return new LiveVerifyResultDto(false, matched, livenessPassed, confidence, antiSpoofStatus, message, null);
         }
 
-        AttendanceStatus status = AttendanceStatus.PRESENT;
-        if (session.getOpenedAt() != null
-                && Instant.now().isAfter(sessionAccess.startsAt(session).plus(settings.getLateWindowMinutes(), ChronoUnit.MINUTES))) {
-            status = AttendanceStatus.LATE;
-        }
+        AttendanceStatus status = sessionAccess.checkInStatus(session, Instant.now());
 
         var attendanceDto = attendanceService.markSingle(
                 session.getId(),

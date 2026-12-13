@@ -52,6 +52,7 @@ public class InstitutionController {
             boolean autoCloseSessions,
             boolean finalizeUnmarkedAsAbsent,
             boolean teacherStudentOnboardingEnabled,
+            boolean automaticBiometricCheckInEnabled,
             int qrRotationSeconds,
             int maxBiometricAttemptsPerSession,
             int biometricRetentionDays,
@@ -71,6 +72,7 @@ public class InstitutionController {
             Boolean autoCloseSessions,
             Boolean finalizeUnmarkedAsAbsent,
             Boolean teacherStudentOnboardingEnabled,
+            Boolean automaticBiometricCheckInEnabled,
             @Min(10) @Max(300) int qrRotationSeconds,
             @Min(1) @Max(10) int maxBiometricAttemptsPerSession,
             @Min(7) @Max(3650) int biometricRetentionDays,
@@ -131,6 +133,9 @@ public class InstitutionController {
         if (req.teacherStudentOnboardingEnabled() != null) {
             s.setTeacherStudentOnboardingEnabled(req.teacherStudentOnboardingEnabled());
         }
+        if (req.automaticBiometricCheckInEnabled() != null) {
+            s.setAutomaticBiometricCheckInEnabled(req.automaticBiometricCheckInEnabled());
+        }
         s.setQrRotationSeconds(req.qrRotationSeconds());
         s.setMaxBiometricAttemptsPerSession(req.maxBiometricAttemptsPerSession());
         s.setBiometricRetentionDays(req.biometricRetentionDays());
@@ -155,6 +160,7 @@ public class InstitutionController {
                 s.isAutoCloseSessions(),
                 s.isFinalizeUnmarkedAsAbsent(),
                 s.isTeacherStudentOnboardingEnabled(),
+                s.isAutomaticBiometricCheckInEnabled(),
                 s.getQrRotationSeconds(),
                 s.getMaxBiometricAttemptsPerSession(),
                 s.getBiometricRetentionDays(),

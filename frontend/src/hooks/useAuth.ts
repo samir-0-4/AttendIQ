@@ -28,6 +28,7 @@ export function useAuth({ loadUser = true } = {}) {
     },
     onSuccess: (data) => {
       if (!data.mfaRequired) {
+        qc.removeQueries({ predicate: (query) => query.queryKey[0] !== 'auth' });
         qc.setQueryData(['auth', 'me'], data.user);
       }
     },

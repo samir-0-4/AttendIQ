@@ -28,6 +28,7 @@ type Policies = {
   autoCloseSessions: boolean;
   finalizeUnmarkedAsAbsent: boolean;
   teacherStudentOnboardingEnabled: boolean;
+  automaticBiometricCheckInEnabled: boolean;
   qrRotationSeconds: number;
   maxBiometricAttemptsPerSession: number;
   biometricRetentionDays: number;
@@ -129,6 +130,7 @@ const POLICY_TOGGLES = [
   ['autoCloseSessions', 'Automatically close sessions'],
   ['finalizeUnmarkedAsAbsent', 'Finalize unmarked attendance as absent'],
   ['teacherStudentOnboardingEnabled', 'Allow authorized teachers to manage students'],
+  ['automaticBiometricCheckInEnabled', 'Allow 2D webcam automatic face check-in (use only in supervised classrooms; 2D RGB cameras cannot prevent clean HD video replay)'],
 ] as const;
 
 function PoliciesForm({ policies, onSaved }: { policies: Policies; onSaved?: () => void }) {

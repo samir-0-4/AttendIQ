@@ -36,7 +36,7 @@ function makeSolidPng(width = 32, height = 32): Buffer {
 const SPEC_DIR = path.dirname(fileURLToPath(import.meta.url));
 const INBOX_PATH =
   process.env.E2E_SMTP_INBOX ||
-  '/Users/samiralam/.gemini/antigravity/brain/2276bbe6-e2a6-4ff8-a387-597dd5cb4b54/scratch/smtp_inbox.jsonl';
+  path.resolve(SPEC_DIR, '../test-results/smtp_inbox.jsonl');
 const SCREENSHOT_DIR = path.resolve(SPEC_DIR, '../../docs/screenshots');
 
 fs.mkdirSync(SCREENSHOT_DIR, { recursive: true });

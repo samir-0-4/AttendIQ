@@ -58,6 +58,9 @@ public class InstitutionSettings {
     @Column(name = "teacher_student_onboarding_enabled", nullable = false)
     private boolean teacherStudentOnboardingEnabled;
 
+    @Column(name = "automatic_biometric_checkin_enabled", nullable = false)
+    private boolean automaticBiometricCheckInEnabled = false;
+
     @Column(name = "allow_parent_excuse_view", nullable = false)
     private boolean allowParentExcuseView = false;
 
@@ -101,6 +104,8 @@ public class InstitutionSettings {
     public void setRequireAdminMfa(boolean requireAdminMfa) { this.requireAdminMfa = requireAdminMfa; }
     public boolean isTeacherStudentOnboardingEnabled() { return teacherStudentOnboardingEnabled; }
     public void setTeacherStudentOnboardingEnabled(boolean enabled) { this.teacherStudentOnboardingEnabled = enabled; }
+    public boolean isAutomaticBiometricCheckInEnabled() { return automaticBiometricCheckInEnabled; }
+    public void setAutomaticBiometricCheckInEnabled(boolean enabled) { this.automaticBiometricCheckInEnabled = enabled; }
     public boolean isAllowParentExcuseView() { return allowParentExcuseView; }
     public void setAllowParentExcuseView(boolean allowParentExcuseView) { this.allowParentExcuseView = allowParentExcuseView; }
     public String getSmtpFromEmail() { return smtpFromEmail; }
