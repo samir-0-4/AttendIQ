@@ -19,7 +19,7 @@ AttendIQ is a multi-institution attendance platform evolved from the legacy `Rol
 
 Sign-in checks that the API and database are ready. A cold start can take several minutes on Render Free. When the check reaches its time limit, select **Try again** to check again.
 
-New institution registration requires a verification email. The production registration page displays email availability before accepting details. Medical document uploads stay disabled until private storage passes verification, and the attendance assistant can answer supported questions without a Groq key. See the [live deployment audit](docs/LIVE_DEPLOYMENT_AUDIT.md) for release checks, provider status, and free-tier limits.
+New institution registration requires a verification email. The production registration page displays email availability before accepting details. Medical document uploads stay disabled until private storage passes verification, and the attendance assistant can answer supported questions without a Groq key. Physical webcam testing uses consented participants in an authorized test institution. See the [live deployment audit](docs/LIVE_DEPLOYMENT_AUDIT.md) for results and the webcam test procedure.
 
 ---
 
@@ -122,7 +122,7 @@ npx --prefix frontend playwright test --config=frontend/playwright.config.ts --r
 
 ## Documentation
 
-- [End-to-End Test Report](docs/E2E_TEST_REPORT.md) · [Final Production Audit](docs/FINAL_AUDIT.md)
+- [End-to-End Test Report](docs/E2E_TEST_REPORT.md) · [Final Production Audit](docs/FINAL_AUDIT.md) · [Go-Live Progress](docs/GO_LIVE_PROGRESS.md)
 - [Deployment Guide](docs/DEPLOYMENT.md) · [Live Deployment Audit](docs/LIVE_DEPLOYMENT_AUDIT.md) · [Production Env Vars](docs/PRODUCTION_ENVIRONMENT.md)
 - [User Guides](docs/USER_GUIDE.md) · [Admin](docs/ADMIN_GUIDE.md) · [Teacher](docs/TEACHER_GUIDE.md) · [Student](docs/STUDENT_GUIDE.md) · [Parent](docs/PARENT_GUIDE.md)
 - [Architecture](docs/ARCHITECTURE.md) · [API Reference](docs/API.md) · [Database](docs/DATABASE.md) · [Security](docs/SECURITY.md) · [Migration](docs/MIGRATION.md)

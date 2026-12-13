@@ -3,7 +3,21 @@
 **Updated:** 2026-12-13  
 **Branch:** `v2-development`  
 
-## Phase Status Tracker
+## Current release checkpoint
+
+| Item | State | Evidence or dependency |
+| --- | --- | --- |
+| GitHub Actions rerun | Passed | All four jobs on `1bdadd0`, including OCR and Docker. [Run 49126682943](https://github.com/samir-0-4/RollWise/actions/runs/49126682943) |
+| Sign-in recovery | Passed | Both live sign-in forms reached readiness in 144.15 seconds after natural Render idle, and the first demo student login returned `200`. The separate browser fault test verified the 12-probe limit and manual recovery. |
+| Webcam retry fix | Live | Both Vercel frontends use `e9a1c19`. A failed or timed-out check-in closes the camera and requires a new challenge. All 13 frontend tests and all four GitHub jobs passed. [Run 49128059042](https://github.com/samir-0-4/RollWise/actions/runs/49128059042) |
+| Brevo production email | Authentication required | Brevo opened at sign-in in connected Chrome. A verified sender and Render secret are needed before production institution registration, account activation, invitations, and reset delivery can be verified. |
+| Backblaze B2 | Authentication required | Backblaze opened at sign-in. A private bucket and restricted key are needed for the real object lifecycle test. Production uploads are disabled. |
+| Physical webcam | Participant required | Use authorized test accounts, an open test lecture, and consented participants. See the test procedure in the [live deployment audit](LIVE_DEPLOYMENT_AUDIT.md#consented-webcam-verification). |
+| Groq Free | Authentication required | Groq opened at sign-in. Deterministic answers remain available while the production key is unset. |
+
+## Deployment history
+
+The original rollout below records earlier infrastructure and smoke checks. The [live deployment audit](LIVE_DEPLOYMENT_AUDIT.md) records the current verification results.
 
 - [x] **Phase 1 — Repository & Deployment Config Audit**: Completed across `.env.example`, `docker-compose.yml`, all 3 Dockerfiles, `render.yaml`, `frontend/vercel.json`, `.github/workflows/ci.yml`, `application*.yml`, `StorageService.java`, `AccountMailService.java`, `face_engine.py`, and `SecurityConfig.java`.
 - [!] **Phase 2 — Local Docker Verification (Deferred / Optional per User Instructions)**: `33 GiB` host disk space is now free; `docker compose config -q` validated cleanly, `.dockerignore` added for all 3 services, and cloud-hosted Docker builds selected for Go-Live without blocking on heavy local VM rebuilds.

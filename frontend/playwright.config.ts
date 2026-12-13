@@ -3,12 +3,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { defineConfig, devices } from '@playwright/test';
 
+const installedChrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const cachedShell = path.join(
   os.homedir(),
   'Library/Caches/ms-playwright/chromium_headless_shell-1255/chrome-headless-shell-mac-arm64/chrome-headless-shell',
 );
 const executablePath = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
-  || (fs.existsSync(cachedShell) ? cachedShell : undefined);
+  || [installedChrome, cachedShell].find((candidate) => fs.existsSync(candidate));
 
 export default defineConfig({
   testDir: './e2e',
