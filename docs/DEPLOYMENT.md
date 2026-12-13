@@ -33,10 +33,15 @@ See [PRODUCTION_ENVIRONMENT.md](PRODUCTION_ENVIRONMENT.md) for the exact variabl
 2. Copy the JDBC connection string (`jdbc:postgresql://<host>/<db>?sslmode=require`), role, and password.
 3. On startup (`APP_ENV=prod`), Flyway runs `V1__initial_schema.sql` through `V4__account_lifecycle_and_campus_setup.sql` automatically without resetting existing institutional records.
 
-### Step B — S3 / Cloudflare R2 Private Object Storage
+### Step B — Backblaze B2 / S3 Private Object Storage
 
-1. Create a private bucket (public access disabled) so excuse medical documents and uploads persist across backend restarts.
-2. Generate scoped keys and configure `STORAGE_TYPE=s3`, `STORAGE_ENDPOINT`, `STORAGE_BUCKET`, `STORAGE_REGION`, `STORAGE_ACCESS_KEY`, and `STORAGE_SECRET_KEY`.
+1. Create a private bucket (`attendiq-documents`, public access disabled) so excuse medical documents and uploads persist across backend restarts.
+2. Generate scoped keys and configure `STORAGE_TYPE=s3`, `STORAGE_ENDPOINT`, `STORAGE_BUCKET`, `STORAGE_REGION`, `STORAGE_ACCESS_KEY`, and `STORAGE_SECRET_KEY`. Until provisioned, keep `STORAGE_TYPE=disabled` so uploads reject safely with `503`.
+
+### Step B2 — Transactional Email (Brevo HTTPS API)
+
+1. Verify a sender identity in Brevo and generate an HTTPS API key (`MAIL_PROVIDER=brevo`, `MAIL_API_KEY`, `MAIL_FROM`, `MAIL_ENABLED=true`).
+2. Until configured (`MAIL_ENABLED=false`), temporary-password onboarding remains active without weakening email verification checks.
 
 ### Step C — Render (`backend` + `ai-service` via `render.yaml`)
 
@@ -55,10 +60,11 @@ See [PRODUCTION_ENVIRONMENT.md](PRODUCTION_ENVIRONMENT.md) for the exact variabl
    - **Install Command:** `npm ci`
    - **Build Command:** `npm run build`
    - **Output Directory:** `dist`
-2. **Cookie-Reliable Routing (Recommended):** Before shipping to browsers with strict third-party cookie blocking, either:
-   - Add `/api/(.*)` and `/ws/(.*)` rewrites in `frontend/vercel.json` pointing to `https://<your-render-backend>.onrender.com/api/$1` and set `VITE_API_BASE_URL=""` with `COOKIE_SAME_SITE=Lax`, OR
-   - Set `VITE_API_BASE_URL=https://<your-render-backend>.onrender.com`, `FRONTEND_URL=https://<your-vercel-app>.vercel.app`, `COOKIE_SECURE=true`, and `COOKIE_SAME_SITE=None`.
-3. Update `FRONTEND_URL` on Render after obtaining the live `https://*.vercel.app` URL so CORS and WebSocket origin checks allow requests cleanly.
+2. **Cookie-Reliable Routing (Live Config in `frontend/vercel.json`):** Rewrites `/api/(.*)` directly to the production Render backend so `HttpOnly` JWT and `XSRF-TOKEN` cookies remain first-party (`COOKIE_SAME_SITE=Lax`, `VITE_API_BASE_URL=""`).
+3. **Production Deployment URLs (Verified Live):**
+   - Production Frontend: `https://attendiq-eight.vercel.app` -> `https://attendiq-backend-nzpl.onrender.com`
+   - Isolated Demo Frontend: `https://attendiq-demo-six.vercel.app` -> `https://attendiq-demo-backend.onrender.com`
+   - FastAPI AI Service: `https://attendiq-ai-service.onrender.com` (`APP_ENV=production`, `yunet_sface_onnx_v1`)
 
 ### Step E — Live Smoke Verification
 

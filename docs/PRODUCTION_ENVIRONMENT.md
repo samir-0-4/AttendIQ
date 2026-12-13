@@ -22,7 +22,7 @@ Never commit real secret values or credentials to Git. All secrets below are sup
 | --- | --- | --- |
 | `APP_ENV` | Yes | `prod` (`application-prod.yml` activates fail-fast secret checks, disables Swagger UI & dev seeds, sets `COOKIE_SECURE=true`) |
 | `PORT` | Auto | Provided automatically by Render (`server.port=${PORT:${BACKEND_PORT:8080}}`) |
-| `JAVA_OPTS` | Recommended | `-XX:MaxRAMPercentage=75.0 -Xmx350m -Xms128m` |
+| `JAVA_OPTS` | Recommended | `-XX:MaxRAMPercentage=75.0 -Xmx350m -Xms128m -XX:TieredStopAtLevel=1 -Dspring.jmx.enabled=false` (halves Render Free cold start) |
 | `JWT_SECRET` | Yes | Random >= 48 chars (must NOT contain `dev-only`) |
 | `BIOMETRIC_ENCRYPTION_KEY` | Yes | Random >= 32 chars (must NOT contain `dev-only`; AES-256-GCM key derivation) |
 | `AI_SERVICE_URL` | Yes | Internal `hostport` (automatically normalized with `http://`) or `https://<ai-service>.onrender.com` |
@@ -30,14 +30,16 @@ Never commit real secret values or credentials to Git. All secrets below are sup
 | `FRONTEND_URL` | Yes | Exact Vercel origin(s), comma-separated (e.g., `https://attendiq.vercel.app`) |
 | `COOKIE_SECURE` | Yes | `true` in production |
 | `COOKIE_SAME_SITE` | Yes | `Lax` when using same-origin Vercel API proxy; `None` if direct cross-origin Vercel -> Render requests |
-| `STORAGE_TYPE` | Recommended | `s3` for persistent cloud files (`local` loses files when Render containers restart) |
-| `STORAGE_ENDPOINT` | If `s3` | S3/R2/B2 endpoint URL (e.g., `https://<account>.r2.cloudflarestorage.com`) |
+| `STORAGE_TYPE` | Recommended | `s3` (Backblaze B2 / R2 / S3) for persistent cloud files; `disabled` returns explicit `503` on file uploads so ephemeral container storage is never used silently |
+| `STORAGE_ENDPOINT` | If `s3` | S3/R2/B2 endpoint URL (e.g., `https://s3.<region>.backblazeb2.com` or R2 endpoint) |
 | `STORAGE_BUCKET` | If `s3` | Private bucket name (block all public access) |
-| `STORAGE_REGION` | If `s3` | e.g., `auto` (R2) or AWS region (`us-east-1`) |
+| `STORAGE_REGION` | If `s3` | e.g., `us-west-004` (Backblaze B2) or `auto` (R2) |
 | `STORAGE_ACCESS_KEY` | If `s3` | Scoped bucket read/write/delete key ID |
 | `STORAGE_SECRET_KEY` | If `s3` | Secret key |
-| `MAIL_ENABLED` | Optional | `false` by default in `render.yaml` (disables `/actuator/health` SMTP failure when SMTP is omitted) |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM`, `SMTP_AUTH`, `SMTP_STARTTLS` | If `MAIL_ENABLED=true` | Production transactional SMTP relay (HTTPS/API or allowed SMTP port) |
+| `MAIL_ENABLED` | Optional | `false` by default in `render.yaml` until `MAIL_PROVIDER` credentials are set; preserves temporary-password onboarding |
+| `MAIL_PROVIDER` | If `MAIL_ENABLED=true` | `brevo`, `resend`, or `smtp` (HTTPS recommended on Render Free) |
+| `MAIL_API_KEY`, `MAIL_FROM` | If `brevo`/`resend` | Verified provider API key and sender email address (`RESEND_API_KEY` alias supported for `resend`) |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM`, `SMTP_AUTH`, `SMTP_STARTTLS` | If `smtp` | SMTP relay credentials (local Mailpit uses defaults) |
 | `GROQ_API_KEY` | Optional | Free-tier Groq API key; system gracefully uses deterministic answers when blank |
 | `LLM_MODEL` | Optional | `llama-3.1-8b-instant` |
 
@@ -59,6 +61,7 @@ Never commit real secret values or credentials to Git. All secrets below are sup
 | Variable | Required | Value / Guidance |
 | --- | --- | --- |
 | `VITE_API_BASE_URL` | Conditional | Leave empty `""` if using Vercel `/api` rewrite proxy (recommended); otherwise set `https://<backend>.onrender.com` |
-| `VITE_DEMO_MODE` | Optional | Leave unset or `"false"` in production |
+| `VITE_DEMO_MODE` | Optional | Leave unset or `"false"` in production; `"true"` on isolated demo frontend |
+| `VITE_DEMO_URL` | Optional | Full URL of isolated demo deployment (e.g., `https://attendiq-demo-six.vercel.app`) shown on Landing CTA |
 
 *(Never place `JWT_SECRET`, database credentials, `AI_SERVICE_TOKEN`, or `GROQ_API_KEY` in `VITE_*` variables.)*

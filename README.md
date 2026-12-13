@@ -6,6 +6,23 @@ AttendIQ is a production-ready, multi-institution smart campus and attendance in
 
 ---
 
+## Live Cloud Deployment & Portfolio Demo (₹0 Stack)
+
+- **Production Portal (Vercel + Render + Neon `main`):** `https://attendiq-eight.vercel.app`
+- **Isolated Demo Portal (Vercel + Render `demo` + Neon `demo`):** `https://attendiq-demo-six.vercel.app`
+- **Backend APIs (Render Free):** `https://attendiq-backend-nzpl.onrender.com` (prod) · `https://attendiq-demo-backend.onrender.com` (demo)
+- **AI Inference Service (Render Free, YuNet + SFace ONNX):** `https://attendiq-ai-service.onrender.com`
+
+**Interactive Demo Accounts (`https://attendiq-demo-six.vercel.app/login`, institution `ATQ-UNI`, password `AttendIQ@2026`):**
+- **Admin:** `admin@attendiq.dev`
+- **Teacher:** `teacher@attendiq.dev`
+- **Student:** `student@attendiq.dev`
+- **Parent:** `parent@attendiq.dev`
+
+> **Free-Tier Operational Notes:** Render Free instances sleep after 15 minutes of inactivity (~123s cold wake, `<1s` warm). Optional Backblaze B2 object storage (`STORAGE_TYPE=disabled`), Brevo transactional email (`MAIL_ENABLED=false`), and Groq LLM (`GROQ_API_KEY` unset) currently run on explicit safe fallbacks until provider credentials are configured; interactive webcam capture requires physical camera hardware.
+
+---
+
 ## Architecture
 
 ```text
