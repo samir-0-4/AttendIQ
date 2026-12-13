@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, ReferenceLine } from 'recharts';
 import jsQR from 'jsqr';
 import { Camera, QrCode, ShieldCheck, Trash2, TrendingUp } from 'lucide-react';
-import { api, extractErrorMessage, unwrap } from '../../services/api';
+import { api, extractErrorMessage, isServiceUnavailable, unwrap } from '../../services/api';
 import { useAppStore } from '../../store/useAppStore';
 import { Button, Card, EmptyState, Input, PageHeader, Select, StatMetric, StatusBadge } from '../../components/ui/Primitives';
 import type { AttendanceRecord, ExcuseRequest, LectureSession, PredictionResult, StudentAttendanceSummary } from '../../types/api';
@@ -250,17 +250,26 @@ export function StudentDashboard() {
 export function StudentCheckInPage() {
   const addToast = useAppStore((s) => s.addToast);
   const qc = useQueryClient();
+  const demoMode = import.meta.env.VITE_DEMO_MODE === 'true';
 
   const [tab, setTab] = useState<'qr' | 'face'>('qr');
   const [qrToken, setQrToken] = useState('');
   const [scanningQr, setScanningQr] = useState(false);
 
   const [selectedSessionId, setSelectedSessionId] = useState<number | null>(null);
-  const [challenge, setChallenge] = useState<{ nonce: string; challengeType: string; instruction: string } | null>(null);
+  const [challenge, setChallenge] = useState<{
+    nonce: string;
+    challengeType: string;
+    instruction: string;
+    stream: MediaStream;
+  } | null>(null);
+  const [startingFaceChallenge, setStartingFaceChallenge] = useState(false);
+  const [faceCameraReady, setFaceCameraReady] = useState(false);
   const [verifying, setVerifying] = useState(false);
 
   const qrVideoRef = useRef<HTMLVideoElement | null>(null);
   const faceVideoRef = useRef<HTMLVideoElement | null>(null);
+  const faceRequestRef = useRef<AbortController | null>(null);
 
   const sessionsQuery = useQuery({
     queryKey: ['lecture-sessions', 'upcoming'],
@@ -287,10 +296,15 @@ export function StudentCheckInPage() {
     if (!scanningQr) return;
     let stream: MediaStream | null = null;
     let rafId = 0;
+    let cancelled = false;
 
     navigator.mediaDevices
       .getUserMedia({ video: { facingMode: 'environment' } })
       .then((s) => {
+        if (cancelled) {
+          s.getTracks().forEach((track) => track.stop());
+          return;
+        }
         stream = s;
         if (qrVideoRef.current) qrVideoRef.current.srcObject = s;
         const canvas = document.createElement('canvas');
@@ -314,33 +328,63 @@ export function StudentCheckInPage() {
         rafId = requestAnimationFrame(tick);
       })
       .catch(() => {
+        if (cancelled) return;
         addToast({ title: 'Camera unavailable; paste QR token manually.', variant: 'info' });
         setScanningQr(false);
       });
 
     return () => {
+      cancelled = true;
       cancelAnimationFrame(rafId);
       stream?.getTracks().forEach((t) => t.stop());
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scanningQr]);
 
+  useEffect(() => () => faceRequestRef.current?.abort(), []);
+
+  useEffect(() => {
+    if (challenge && faceVideoRef.current) faceVideoRef.current.srcObject = challenge.stream;
+  }, [challenge]);
+
+  const closeFaceCamera = () => {
+    faceRequestRef.current?.abort();
+    faceRequestRef.current = null;
+    setStartingFaceChallenge(false);
+    setFaceCameraReady(false);
+    setChallenge(null);
+  };
+
   const startFaceChallenge = async () => {
-    if (!targetSessionId) return;
+    if (demoMode || !targetSessionId || faceRequestRef.current || verifying) return;
+    const request = new AbortController();
+    faceRequestRef.current = request;
+    setStartingFaceChallenge(true);
     try {
-      const ch = unwrap<{ nonce: string; challengeType: string; instruction: string }>(
-        await api.post('/recognition/liveness/challenge', { lectureSessionId: targetSessionId }),
-      );
-      setChallenge(ch);
       const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' } });
-      if (faceVideoRef.current) faceVideoRef.current.srcObject = stream;
+      const stopCamera = () => stream.getTracks().forEach((track) => track.stop());
+      if (request.signal.aborted) {
+        stopCamera();
+        return;
+      }
+      request.signal.addEventListener('abort', stopCamera, { once: true });
+      const ch = unwrap<{ nonce: string; challengeType: string; instruction: string }>(
+        await api.post('/recognition/liveness/challenge', { lectureSessionId: targetSessionId }, { signal: request.signal }),
+      );
+      if (request.signal.aborted) return;
+      setChallenge({ ...ch, stream });
+      setStartingFaceChallenge(false);
     } catch (err) {
+      if (request.signal.aborted) return;
       addToast({ title: 'Cannot start verification', description: extractErrorMessage(err), variant: 'error' });
+      closeFaceCamera();
     }
   };
 
   const captureAndVerifyFrames = async () => {
-    if (!challenge || !faceVideoRef.current) return;
+    const request = faceRequestRef.current;
+    const video = faceVideoRef.current;
+    if (!challenge || !request || !video?.videoWidth || !faceCameraReady || verifying) return;
     setVerifying(true);
     try {
       const frames: Blob[] = [];
@@ -349,26 +393,37 @@ export function StudentCheckInPage() {
       canvas.height = 360;
       const ctx = canvas.getContext('2d')!;
       for (let i = 0; i < 3; i++) {
-        ctx.drawImage(faceVideoRef.current, 0, 0, canvas.width, canvas.height);
+        if (request.signal.aborted) return;
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
         const blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, 'image/jpeg', 0.9));
-        if (blob) frames.push(blob);
-        await new Promise((r) => setTimeout(r, 450));
+        if (!blob) throw new Error('A camera frame could not be captured. Start a new challenge to try again.');
+        frames.push(blob);
+        if (i < 2) await new Promise((r) => setTimeout(r, 450));
       }
+      if (request.signal.aborted) return;
+      challenge.stream.getTracks().forEach((track) => track.stop());
       const fd = new FormData();
       fd.append('nonce', challenge.nonce);
       frames.forEach((b, idx) => fd.append('frames', b, `frame_${idx}.jpg`));
       const res = unwrap<{ verified: boolean; message: string }>(await api.post('/recognition/live-verify', fd));
+      if (request.signal.aborted) return;
       if (res.verified) {
         addToast({ title: 'Verified!', description: res.message, variant: 'success' });
-        setChallenge(null);
         qc.invalidateQueries({ queryKey: ['student'] });
       } else {
         addToast({ title: 'Verification failed', description: res.message, variant: 'error' });
       }
     } catch (err) {
-      addToast({ title: 'Verification error', description: extractErrorMessage(err), variant: 'error' });
+      if (request.signal.aborted) return;
+      const description = isServiceUnavailable(err)
+        ? 'The result could not be confirmed. Check your attendance before starting a new challenge.'
+        : extractErrorMessage(err);
+      addToast({ title: 'Verification error', description, variant: 'error' });
     } finally {
-      setVerifying(false);
+      if (!request.signal.aborted) {
+        closeFaceCamera();
+        setVerifying(false);
+      }
     }
   };
 
@@ -380,10 +435,16 @@ export function StudentCheckInPage() {
       />
 
       <div className="flex gap-2">
-        <Button variant={tab === 'qr' ? 'primary' : 'outline'} onClick={() => setTab('qr')}>
+        <Button variant={tab === 'qr' ? 'primary' : 'outline'} disabled={verifying} onClick={() => {
+          closeFaceCamera();
+          setTab('qr');
+        }}>
           <QrCode className="h-4 w-4" /> Dynamic QR Check-In
         </Button>
-        <Button variant={tab === 'face' ? 'primary' : 'outline'} onClick={() => setTab('face')}>
+        <Button variant={tab === 'face' ? 'primary' : 'outline'} onClick={() => {
+          setScanningQr(false);
+          setTab('face');
+        }}>
           <Camera className="h-4 w-4" /> Live Face Verification
         </Button>
       </div>
@@ -418,6 +479,7 @@ export function StudentCheckInPage() {
             label="Open Lecture Session"
             value={targetSessionId ?? ''}
             onChange={(e) => setSelectedSessionId(Number(e.target.value))}
+            disabled={startingFaceChallenge || !!challenge}
           >
             {openSessions.length === 0 && <option value="">No open sessions currently</option>}
             {openSessions.map((s) => (
@@ -432,11 +494,22 @@ export function StudentCheckInPage() {
               <div className="rounded-lg border border-brand-200 bg-brand-50 p-3 text-xs font-medium text-brand-900 dark:border-brand-900 dark:bg-brand-950/30 dark:text-brand-200">
                 Challenge ({challenge.challengeType}): {challenge.instruction}
               </div>
-              <video ref={faceVideoRef} autoPlay playsInline muted className="aspect-video w-full rounded-lg bg-slate-950" />
-              <Button onClick={captureAndVerifyFrames} disabled={verifying}>
-                {verifying ? 'Capturing & Verifying...' : 'Complete Challenge & Mark Present'}
-              </Button>
+              <video ref={faceVideoRef} autoPlay playsInline muted onCanPlay={() => setFaceCameraReady(true)} className="aspect-video w-full rounded-lg bg-slate-950" />
+              {!faceCameraReady && <p role="status" className="text-sm">Waiting for the camera preview…</p>}
+              <div className="flex flex-wrap gap-2">
+                <Button onClick={captureAndVerifyFrames} disabled={!faceCameraReady || verifying}>
+                  {verifying ? 'Capturing & Verifying...' : 'Complete Challenge & Mark Present'}
+                </Button>
+                <Button variant="outline" onClick={closeFaceCamera} disabled={verifying}>Cancel Challenge</Button>
+              </div>
             </div>
+          ) : startingFaceChallenge ? (
+            <div className="flex items-center gap-3">
+              <p role="status" className="text-sm">Starting the camera and requesting a challenge…</p>
+              <Button variant="outline" onClick={closeFaceCamera}>Cancel</Button>
+            </div>
+          ) : demoMode ? (
+            <p className="text-sm text-slate-600 dark:text-slate-400">Face check-in is available in the production portal. The public demo uses sample attendance.</p>
           ) : (
             <Button disabled={!targetSessionId} onClick={startFaceChallenge}>
               Start Liveness Challenge
