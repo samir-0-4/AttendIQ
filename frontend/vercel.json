@@ -5,7 +5,11 @@
   "outputDirectory": "dist",
   "rewrites": [
     {
-      "source": "/((?!assets/|manifest.webmanifest|sw.js|workbox-.*\\.js).*)",
+      "source": "/api/(.*)",
+      "destination": "https://attendiq-backend-nzpl.onrender.com/api/$1"
+    },
+    {
+      "source": "/((?!api/|assets/|manifest.webmanifest|sw.js|workbox-.*\\.js).*)",
       "destination": "/index.html"
     }
   ],
