@@ -36,9 +36,10 @@ playwright-report/
 test-results/
 
 # Private Storage & Backups (Never commit medical documents or biometric data)
-storage/
-backend/storage/
-uploads/
+/storage/
+/backend/storage/
+/uploads/
+/backend/uploads/
 *.sql.bak
 *.dump
 
@@ -49,3 +50,4 @@ uploads/
 *.ipr
 .vscode/
 .DS_Store
+.neon
