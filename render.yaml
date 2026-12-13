@@ -4,6 +4,7 @@ services:
     runtime: docker
     dockerfilePath: ./backend/Dockerfile
     dockerContext: ./backend
+    region: singapore
     plan: free
     healthCheckPath: /actuator/health
     envVars:
@@ -12,6 +13,8 @@ services:
       - key: JAVA_OPTS
         value: -XX:MaxRAMPercentage=75.0 -Xmx350m -Xms128m
       - key: DB_URL
+        sync: false
+      - key: FLYWAY_DB_URL
         sync: false
       - key: DB_USER
         sync: false
@@ -64,6 +67,7 @@ services:
     runtime: docker
     dockerfilePath: ./ai-service/Dockerfile
     dockerContext: ./ai-service
+    region: singapore
     plan: free
     healthCheckPath: /health
     envVars:
