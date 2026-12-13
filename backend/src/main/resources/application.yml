@@ -81,7 +81,7 @@ attendiq:
     timeout-ms: ${AI_SERVICE_TIMEOUT_MS:15000}
   llm:
     groq-api-key: ${GROQ_API_KEY:}
-    model: ${LLM_MODEL:openai/gpt-oss-20b}
+    model: ${GROQ_MODEL:${LLM_MODEL:openai/gpt-oss-20b}}
     base-url: ${LLM_BASE_URL:https://api.groq.com/openai/v1}
   storage:
     type: ${STORAGE_TYPE:local}
