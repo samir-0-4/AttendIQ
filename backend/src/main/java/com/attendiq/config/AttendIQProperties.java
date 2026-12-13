@@ -112,6 +112,7 @@ public class AttendIQProperties {
         private String from = "noreply@attendiq.local";
         private String provider = "smtp";
         private String resendApiKey = "";
+        private String apiKey = "";
         private boolean enabled = false;
         private int invitationTtlMinutes = 1440;
 
@@ -121,6 +122,8 @@ public class AttendIQProperties {
         public void setProvider(String provider) { this.provider = provider; }
         public String getResendApiKey() { return resendApiKey; }
         public void setResendApiKey(String resendApiKey) { this.resendApiKey = resendApiKey; }
+        public String getApiKey() { return apiKey; }
+        public void setApiKey(String apiKey) { this.apiKey = apiKey; }
         public boolean isEnabled() { return enabled; }
         public void setEnabled(boolean enabled) { this.enabled = enabled; }
         public int getInvitationTtlMinutes() { return invitationTtlMinutes; }

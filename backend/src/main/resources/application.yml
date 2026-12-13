@@ -95,5 +95,6 @@ attendiq:
     invitation-ttl-minutes: ${INVITATION_TTL_MINUTES:1440}
     provider: ${MAIL_PROVIDER:smtp}
     resend-api-key: ${RESEND_API_KEY:}
+    api-key: ${MAIL_API_KEY:${RESEND_API_KEY:}}
     enabled: ${MAIL_ENABLED:false}
     from: ${MAIL_FROM:${SMTP_FROM:noreply@attendiq.local}}

@@ -28,8 +28,11 @@ public class RestClientConfig {
         if (rawUrl == null || rawUrl.isBlank()) {
             return "http://localhost:8000";
         }
-        String trimmed = rawUrl.trim();
-        return (trimmed.startsWith("http://") || trimmed.startsWith("https://")) ? trimmed : "http://" + trimmed;
+        String trimmed = rawUrl.trim().replaceFirst("/+$", "");
+        if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+            return trimmed;
+        }
+        return trimmed.contains(".onrender.com") ? "https://" + trimmed : "http://" + trimmed;
     }
 
     @Bean

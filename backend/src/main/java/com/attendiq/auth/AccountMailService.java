@@ -25,6 +25,7 @@ import java.util.Optional;
 public class AccountMailService {
     private static final Logger log = LoggerFactory.getLogger(AccountMailService.class);
     private static final URI RESEND_ENDPOINT = URI.create("https://api.resend.com/emails");
+    private static final URI BREVO_ENDPOINT = URI.create("https://api.brevo.com/v3/smtp/email");
 
     private final AttendIQProperties properties;
     private final Optional<JavaMailSender> sender;
@@ -42,7 +43,7 @@ public class AccountMailService {
         if (properties.isDemoMode() || !properties.getMail().isEnabled()) {
             return false;
         }
-        return useResend() ? hasText(properties.getMail().getResendApiKey()) : sender.isPresent();
+        return (useResend() || useBrevo()) ? hasText(resolveApiKey()) : sender.isPresent();
     }
 
     public String applicationUrl(String path) {
@@ -54,7 +55,16 @@ public class AccountMailService {
             throw unavailable();
         }
         if (useResend()) {
-            sendViaResend(recipient, subject, body);
+            sendHttpsJson(RESEND_ENDPOINT, "Authorization", "Bearer " + resolveApiKey(),
+                    Map.of("from", properties.getMail().getFrom(), "to", List.of(recipient), "subject", subject, "text", body));
+            return;
+        }
+        if (useBrevo()) {
+            sendHttpsJson(BREVO_ENDPOINT, "api-key", resolveApiKey(),
+                    Map.of("sender", Map.of("name", "AttendIQ", "email", properties.getMail().getFrom()),
+                            "to", List.of(Map.of("email", recipient)),
+                            "subject", subject,
+                            "textContent", body));
             return;
         }
         SimpleMailMessage message = new SimpleMailMessage();
@@ -70,18 +80,14 @@ public class AccountMailService {
         }
     }
 
-    private void sendViaResend(String recipient, String subject, String body) {
+    private void sendHttpsJson(URI endpoint, String authHeader, String authValue, Map<String, Object> body) {
         try {
-            String payload = objectMapper.writeValueAsString(Map.of(
-                    "from", properties.getMail().getFrom(),
-                    "to", List.of(recipient),
-                    "subject", subject,
-                    "text", body
-            ));
-            HttpRequest request = HttpRequest.newBuilder(RESEND_ENDPOINT)
+            String payload = objectMapper.writeValueAsString(body);
+            HttpRequest request = HttpRequest.newBuilder(endpoint)
                     .timeout(Duration.ofSeconds(15))
-                    .header("Authorization", "Bearer " + properties.getMail().getResendApiKey().trim())
+                    .header(authHeader, authValue)
                     .header("Content-Type", "application/json")
+                    .header("Accept", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(payload))
                     .build();
             HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
@@ -98,8 +104,20 @@ public class AccountMailService {
         }
     }
 
+    private String resolveApiKey() {
+        String key = properties.getMail().getApiKey();
+        if (!hasText(key)) {
+            key = properties.getMail().getResendApiKey();
+        }
+        return key == null ? "" : key.trim();
+    }
+
     private boolean useResend() {
         return "resend".equalsIgnoreCase(properties.getMail().getProvider());
+    }
+
+    private boolean useBrevo() {
+        return "brevo".equalsIgnoreCase(properties.getMail().getProvider());
     }
 
     private static boolean hasText(String value) {

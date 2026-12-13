@@ -18,11 +18,13 @@ interface AppState {
   darkMode: boolean;
   sidebarCollapsed: boolean;
   commandPaletteOpen: boolean;
+  wakingBackend: boolean;
   toasts: ToastMessage[];
   offlineDrafts: OfflineAttendanceDraft[];
   toggleDarkMode: () => void;
   toggleSidebar: () => void;
   setCommandPaletteOpen: (open: boolean) => void;
+  setWakingBackend: (waking: boolean) => void;
   addToast: (toast: Omit<ToastMessage, 'id'>) => void;
   dismissToast: (id: string) => void;
   queueOfflineDraft: (draft: Omit<OfflineAttendanceDraft, 'id' | 'createdAt'>) => void;
@@ -48,6 +50,7 @@ export const useAppStore = create<AppState>((set) => ({
   darkMode: initialDark,
   sidebarCollapsed: false,
   commandPaletteOpen: false,
+  wakingBackend: false,
   toasts: [],
   offlineDrafts: initialDrafts,
   toggleDarkMode: () =>
@@ -59,6 +62,7 @@ export const useAppStore = create<AppState>((set) => ({
     }),
   toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
   setCommandPaletteOpen: (open) => set({ commandPaletteOpen: open }),
+  setWakingBackend: (wakingBackend) => set({ wakingBackend }),
   addToast: (toast) => {
     const id = Math.random().toString(36).slice(2);
     set((s) => ({ toasts: [...s.toasts, { ...toast, id }] }));

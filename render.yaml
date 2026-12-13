@@ -24,10 +24,8 @@ services:
       - key: BIOMETRIC_ENCRYPTION_KEY
         sync: false
       - key: AI_SERVICE_URL
-        fromService:
-          type: web
-          name: attendiq-ai-service
-          property: hostport
+        # Render Free web services cannot receive private hostport requests; set https://<ai-service>.onrender.com
+        sync: false
       - key: AI_SERVICE_TOKEN
         sync: false
       - key: FRONTEND_URL
@@ -37,7 +35,7 @@ services:
       - key: COOKIE_SAME_SITE
         value: None
       - key: STORAGE_TYPE
-        value: s3
+        value: disabled
       - key: STORAGE_ENDPOINT
         sync: false
       - key: STORAGE_BUCKET
@@ -53,9 +51,11 @@ services:
       - key: MAIL_ENABLED
         value: "false"
       - key: MAIL_PROVIDER
-        value: resend
+        value: brevo
       - key: MAIL_FROM
         value: noreply@attendiq.local
+      - key: MAIL_API_KEY
+        sync: false
       - key: RESEND_API_KEY
         sync: false
 
