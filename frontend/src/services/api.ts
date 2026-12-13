@@ -66,13 +66,13 @@ api.interceptors.response.use(
     const original = error.config as (typeof error.config & { _retry?: boolean; _netRetry?: boolean }) | undefined;
     const status = error.response?.status;
     const method = original?.method?.toLowerCase();
-    const isIdempotent = method === 'get' || method === 'head';
+    const isRead = method === 'get' || method === 'head';
 
     if (
       original &&
-      isIdempotent &&
+      isRead &&
       !original._netRetry &&
-      (!error.response || status === 502 || status === 503 || status === 504)
+      isServiceUnavailable(error)
     ) {
       original._netRetry = true;
       await new Promise((resolve) => setTimeout(resolve, 2_000));
@@ -83,9 +83,8 @@ api.interceptors.response.use(
       status === 401 &&
       original &&
       !original._retry &&
-      !original.url?.includes('/auth/login') &&
-      !original.url?.includes('/auth/refresh') &&
-      !original.url?.includes('/auth/me')
+      !['/auth/login', '/auth/refresh', '/auth/me'].includes(original.url ?? '') &&
+      (isRead || !original.url?.startsWith('/auth/'))
     ) {
       original._retry = true;
       try {
@@ -94,7 +93,7 @@ api.interceptors.response.use(
         }
         await refreshingPromise;
         refreshingPromise = null;
-        return api(original);
+        if (isRead) return api(original);
       } catch {
         refreshingPromise = null;
       }
@@ -107,9 +106,20 @@ export function unwrap<T>(res: { data: ApiResponse<T> }): T {
   return res.data.data;
 }
 
+export function isServiceUnavailable(err: unknown): boolean {
+  if (!axios.isAxiosError(err)) return false;
+  if (err.response) return [502, 503, 504].includes(err.response.status);
+  return ['ECONNABORTED', 'ETIMEDOUT', 'ERR_NETWORK'].includes(err.code ?? '');
+}
+
 export function extractErrorMessage(err: unknown, fallback = 'Request failed.'): string {
   if (axios.isAxiosError(err)) {
-    return (err.response?.data as { message?: string } | undefined)?.message || err.message || fallback;
+    const message = (err.response?.data as { message?: string } | undefined)?.message;
+    if (message) return message;
+    if (isServiceUnavailable(err)) {
+      return 'AttendIQ could not confirm a response from the service. Check your connection and try again.';
+    }
+    return err.message || fallback;
   }
   if (err instanceof Error) return err.message;
   return fallback;

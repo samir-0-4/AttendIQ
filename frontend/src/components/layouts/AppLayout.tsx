@@ -177,7 +177,7 @@ export function AppLayout() {
   const unreadQuery = useQuery({
     queryKey: ['notifications', 'unread'],
     queryFn: async () => unwrap<{ unreadCount: number }>(await api.get('/notifications/unread-count')),
-    refetchInterval: 20_000,
+    refetchInterval: user?.demoMode ? false : 20_000,
     enabled: !!user,
   });
 
@@ -351,13 +351,15 @@ export function AppLayout() {
                     <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
                       Notifications
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => markAllRead.mutate()}
-                      className="inline-flex items-center gap-1 text-xs font-medium text-brand-600 hover:underline"
-                    >
-                      <Check className="h-3 w-3" /> Mark all read
-                    </button>
+                    {!user?.demoMode && (
+                      <button
+                        type="button"
+                        onClick={() => markAllRead.mutate()}
+                        className="inline-flex items-center gap-1 text-xs font-medium text-brand-600 hover:underline"
+                      >
+                        <Check className="h-3 w-3" /> Mark all read
+                      </button>
+                    )}
                   </div>
                   <div className="max-h-72 space-y-2 overflow-y-auto">
                     {notifListQuery.data?.content.length ? (
@@ -402,6 +404,11 @@ export function AppLayout() {
         </header>
 
         <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6">
+          {user?.demoMode && (
+            <p className="mb-4 rounded-lg border border-brand-200 bg-brand-50 px-3 py-2 text-sm text-brand-800 dark:border-brand-800 dark:bg-brand-950/40 dark:text-brand-200">
+              Public demo · Browse a read-only workspace with sample attendance. Sign out to try another role.
+            </p>
+          )}
           <Outlet />
         </main>
       </div>

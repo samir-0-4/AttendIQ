@@ -1,13 +1,30 @@
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
+
+function publicMetadata(): Plugin {
+  let demo = false;
+  return {
+    name: 'attendiq-public-metadata',
+    configResolved(config) {
+      demo = config.env.VITE_DEMO_MODE === 'true';
+    },
+    transformIndexHtml(html) {
+      const origin = demo ? 'https://attendiq-demo-six.vercel.app' : 'https://attendiq-eight.vercel.app';
+      const site = demo ? 'AttendIQ Demo' : 'AttendIQ';
+      const title = `${site} — Smart Campus and Attendance`;
+      return html.replaceAll('__ATTENDIQ_ORIGIN__', origin).replaceAll('__ATTENDIQ_TITLE__', title);
+    },
+  };
+}
 
 export default defineConfig({
   plugins: [
     react(),
+    publicMetadata(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['icon.svg', 'offline.html'],
+      includeAssets: ['icon.svg', 'icons/icon-32.png', 'icons/apple-touch-icon.png', 'offline.html'],
       manifest: {
         name: 'AttendIQ — Smart Campus & Attendance Intelligence',
         short_name: 'AttendIQ',
@@ -17,12 +34,8 @@ export default defineConfig({
         display: 'standalone',
         start_url: '/',
         icons: [
-          {
-            src: '/icon.svg',
-            sizes: 'any',
-            type: 'image/svg+xml',
-            purpose: 'any maskable',
-          },
+          { src: '/icons/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+          { src: '/icons/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
         ],
       },
       workbox: {

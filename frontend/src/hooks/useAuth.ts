@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, unwrap } from '../services/api';
 import type { LoginResponse, Role, UserProfile } from '../types/api';
 
-export function useAuth() {
+export function useAuth({ loadUser = true } = {}) {
   const qc = useQueryClient();
 
   const meQuery = useQuery<UserProfile | null>({
@@ -16,10 +16,12 @@ export function useAuth() {
       }
     },
     staleTime: 60_000,
+    enabled: loadUser,
     retry: false,
   });
 
   const loginMutation = useMutation({
+    retry: false,
     mutationFn: async (payload: { email: string; password: string; totpCode?: string }) => {
       const res = await api.post('/auth/login', payload);
       return unwrap<LoginResponse>(res);

@@ -2,16 +2,14 @@
 
 **Intelligent Attendance. Smarter Education.**
 
-AttendIQ is a production-ready, multi-institution smart campus and attendance intelligence platform evolved from the legacy `RollWise` Servlet/JSP project. It unifies lecture-session attendance tracking, dynamic signed QR check-ins, consent-gated computer vision verification, OCR-assisted excuse management, deterministic recovery calculations, explainable risk forecasting, and multi-tenant role-based analytics in one clean monorepo.
+AttendIQ is a multi-institution attendance platform evolved from the legacy `RollWise` Servlet/JSP project. It supports lecture-session attendance, signed QR check-ins, consent-gated face verification, attendance recovery planning, risk forecasting, and role-based analytics.
 
 ---
 
 ## Live Cloud Deployment & Portfolio Demo (₹0 Stack)
 
-- **Production Portal (Vercel + Render + Neon `main`):** `https://attendiq-eight.vercel.app`
-- **Isolated Demo Portal (Vercel + Render `demo` + Neon `demo`):** `https://attendiq-demo-six.vercel.app`
-- **Backend APIs (Render Free):** `https://attendiq-backend-nzpl.onrender.com` (prod) · `https://attendiq-demo-backend.onrender.com` (demo)
-- **AI Inference Service (Render Free, YuNet + SFace ONNX):** `https://attendiq-ai-service.onrender.com`
+- [Production portal](https://attendiq-eight.vercel.app) uses the production Render backend and Neon `main`.
+- [Public demo](https://attendiq-demo-six.vercel.app/login) uses a separate Render backend and Neon `demo`. Choose a role and select **Sign In** to browse the read-only sample campus.
 
 **Interactive Demo Accounts (`https://attendiq-demo-six.vercel.app/login`, institution `ATQ-UNI`, password `AttendIQ@2026`):**
 - **Admin:** `admin@attendiq.dev`
@@ -19,7 +17,9 @@ AttendIQ is a production-ready, multi-institution smart campus and attendance in
 - **Student:** `student@attendiq.dev`
 - **Parent:** `parent@attendiq.dev`
 
-> **Free-Tier Operational Notes:** Render Free instances sleep after 15 minutes of inactivity (~123s cold wake, `<1s` warm). Optional Backblaze B2 object storage (`STORAGE_TYPE=disabled`), Brevo transactional email (`MAIL_ENABLED=false`), and Groq LLM (`GROQ_API_KEY` unset) currently run on explicit safe fallbacks until provider credentials are configured; interactive webcam capture requires physical camera hardware.
+Sign-in checks that the API and database are ready. A cold start can take several minutes on Render Free. When the check reaches its time limit, select **Try again** to check again.
+
+New institution registration requires a verification email. The production registration page displays email availability before accepting details. Medical document uploads stay disabled until private storage passes verification, and the attendance assistant can answer supported questions without a Groq key. See the [live deployment audit](docs/LIVE_DEPLOYMENT_AUDIT.md) for release checks, provider status, and free-tier limits.
 
 ---
 

@@ -1,7 +1,14 @@
 import React from 'react';
 import { Navigate } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
+import { useServiceReadiness } from '../hooks/useServiceReadiness';
+import { ServiceStarting } from '../components/ui/ServiceStarting';
 import type { Role } from '../types/api';
+
+export function ServiceReadyRoute({ children }: { children: React.ReactNode }) {
+  const { status, retry } = useServiceReadiness();
+  return status === 'ready' ? <>{children}</> : <ServiceStarting status={status} retry={retry} />;
+}
 
 export function ProtectedRoute({
   allowedRoles,

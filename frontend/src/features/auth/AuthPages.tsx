@@ -1,14 +1,18 @@
 import { useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { ShieldCheck, KeyRound, ArrowLeft } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth';
-import { api, extractErrorMessage, unwrap } from '../../services/api';
+import { useServiceReadiness } from '../../hooks/useServiceReadiness';
+import { api, extractErrorMessage, isServiceUnavailable, unwrap } from '../../services/api';
 import { useAppStore } from '../../store/useAppStore';
 import { Button, Card, Input, PageHeader, Select } from '../../components/ui/Primitives';
+import { ServiceStarting } from '../../components/ui/ServiceStarting';
+
+const isDemo = import.meta.env.VITE_DEMO_MODE === 'true';
 
 const loginSchema = z.object({
   email: z.string().email('Enter a valid email address'),
@@ -35,11 +39,13 @@ function emailToken(params: URLSearchParams) {
 }
 
 export function LoginPage() {
-  const { loginMutation, defaultRouteForRole } = useAuth();
+  const { loginMutation, defaultRouteForRole } = useAuth({ loadUser: false });
+  const { status, retry } = useServiceReadiness();
   const addToast = useAppStore((s) => s.addToast);
   const navigate = useNavigate();
   const [mfaNeeded, setMfaNeeded] = useState(false);
   const [passwordVisible, setPasswordVisible] = useState(false);
+  const [connectionInterrupted, setConnectionInterrupted] = useState(false);
 
   const {
     register,
@@ -51,6 +57,8 @@ export function LoginPage() {
   });
 
   const onSubmit = async (values: z.infer<typeof loginSchema>) => {
+    if (status !== 'ready' || loginMutation.isPending) return;
+    setConnectionInterrupted(false);
     try {
       const res = await loginMutation.mutateAsync(values);
       if (res.mfaRequired) {
@@ -66,9 +74,16 @@ export function LoginPage() {
           : defaultRouteForRole(res.user.role);
       navigate(target);
     } catch (err) {
+      if (isServiceUnavailable(err)) {
+        setConnectionInterrupted(true);
+        retry();
+        return;
+      }
       addToast({ title: 'Sign in failed', description: extractErrorMessage(err), variant: 'error' });
     }
   };
+
+  if (status !== 'ready') return <ServiceStarting status={status} retry={retry} />;
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4 py-12 dark:bg-slate-950">
@@ -81,7 +96,9 @@ export function LoginPage() {
             <span>AttendIQ</span>
           </Link>
           <h1 className="mt-4 text-2xl font-semibold tracking-tight">Sign in to your account</h1>
-          <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">Students, teachers, and parents receive their account access from their institution administrator or authorized staff.</p>
+          <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">{isDemo
+            ? 'Choose a demo role below, then select Sign In to explore a sample campus.'
+            : 'Students, teachers, and parents receive their account access from their institution administrator or authorized staff.'}</p>
         </div>
 
         <Card className="p-6">
@@ -113,21 +130,22 @@ export function LoginPage() {
                 {...register('totpCode')}
               />
             )}
-            <div className="flex items-center justify-between text-xs">
+            {!isDemo && <div className="flex items-center justify-between text-xs">
               <Link to="/forgot-password" className="font-medium text-brand-600 hover:underline">
                 Forgot password?
               </Link>
               <Link to="/register" className="text-slate-600 hover:underline dark:text-slate-400">
                 Register an institution
               </Link>
-            </div>
+            </div>}
+            {connectionInterrupted && <p role="alert" className="text-sm text-amber-700 dark:text-amber-300">The previous sign-in request did not return a result. Select Sign In to submit again.</p>}
             <Button type="submit" className="w-full" disabled={loginMutation.isPending}>
               {loginMutation.isPending ? 'Signing in...' : mfaNeeded ? 'Verify & Sign In' : 'Sign In'}
             </Button>
           </form>
-          <p className="mt-4 text-sm text-slate-600 dark:text-slate-400">Open the activation link from your invitation email. If it has expired or you need temporary access, contact your institution administrator.</p>
+          {!isDemo && <p className="mt-4 text-sm text-slate-600 dark:text-slate-400">Open the activation link from your invitation email. If it has expired or you need temporary access, contact your institution administrator.</p>}
 
-          {(import.meta.env.DEV || import.meta.env.VITE_DEMO_MODE === 'true') && (
+          {(import.meta.env.DEV || isDemo) && (
             <div className="mt-5 border-t border-slate-200 pt-4 dark:border-slate-800">
               <p className="mb-2 text-[11px] font-medium uppercase tracking-wider text-slate-400">
                 Synthetic Demo Accounts (ATQ-UNI)
@@ -163,6 +181,12 @@ export function LoginPage() {
 export function RegisterPage() {
   const [recipient, setRecipient] = useState('');
   const [message, setMessage] = useState('');
+  const availability = useQuery({
+    queryKey: ['auth', 'registration-status'],
+    queryFn: async () => unwrap<{ available: boolean }>(await api.get('/auth/registration-status')),
+    enabled: !isDemo,
+    retry: false,
+  });
   const timezones = Intl.supportedValuesOf ? Intl.supportedValuesOf('timeZone') : ['Asia/Kolkata', 'Europe/London', 'America/New_York'];
   const detectedTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const { register, handleSubmit, formState: { errors, isSubmitting } } = useForm<z.infer<typeof registerSchema>>({
@@ -174,6 +198,7 @@ export function RegisterPage() {
   });
 
   async function submit(values: z.infer<typeof registerSchema>) {
+    if (availability.data?.available !== true) return;
     setMessage('');
     try {
       await api.post('/auth/register', values);
@@ -181,6 +206,21 @@ export function RegisterPage() {
     } catch (error) {
       setMessage(extractErrorMessage(error));
     }
+  }
+
+  if (isDemo || availability.data?.available === false) {
+    return <AccountPage title="Registration is unavailable"
+      description={isDemo ? 'Use a sample account to explore the demo.' : 'New accounts require a verification email. Email delivery is currently unavailable.'}>
+      <Link className="text-sm font-medium text-brand-600 underline" to="/login">Back to sign in</Link>
+    </AccountPage>;
+  }
+
+  if (!availability.data) {
+    return <AccountPage title="Register a new institution" description="Checking verification email availability.">
+      {availability.isError
+        ? <div className="space-y-3"><p role="alert" className="text-sm">We couldn’t check email availability.</p><Button onClick={() => void availability.refetch()}>Try again</Button></div>
+        : <p role="status" className="text-sm">Checking registration availability…</p>}
+    </AccountPage>;
   }
 
   return (

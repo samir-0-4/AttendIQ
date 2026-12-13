@@ -6,14 +6,24 @@
   "rewrites": [
     {
       "source": "/api/(.*)",
+      "has": [{ "type": "host", "value": "attendiq-demo-six.vercel.app" }],
+      "destination": "https://attendiq-demo-backend.onrender.com/api/$1"
+    },
+    {
+      "source": "/api/(.*)",
+      "has": [{ "type": "host", "value": "attendiq-eight.vercel.app" }],
       "destination": "https://attendiq-backend-nzpl.onrender.com/api/$1"
     },
     {
-      "source": "/((?!api/|assets/|manifest.webmanifest|sw.js|workbox-.*\\.js).*)",
+      "source": "/((?!api(?:/|$)|assets/|icons/|icon\\.svg$|social-preview\\.png$|offline\\.html$|manifest\\.webmanifest$|sw\\.js$|registerSW\\.js$|workbox-.*\\.js$).*)",
       "destination": "/index.html"
     }
   ],
   "headers": [
+    {
+      "source": "/(sw\\.js|registerSW\\.js|manifest\\.webmanifest)",
+      "headers": [{ "key": "Cache-Control", "value": "no-cache" }]
+    },
     {
       "source": "/(.*)",
       "headers": [

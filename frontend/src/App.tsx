@@ -1,10 +1,10 @@
-import { lazy, Suspense } from 'react';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { lazy, Suspense, useEffect } from 'react';
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MotionConfig } from 'framer-motion';
 import { AppLayout } from './components/layouts/AppLayout';
 import { ToastContainer } from './components/ui/ToastContainer';
-import { ProtectedRoute } from './routes/ProtectedRoute';
+import { ProtectedRoute, ServiceReadyRoute } from './routes/ProtectedRoute';
 import { useAppStore } from './store/useAppStore';
 import { LandingPage } from './features/auth/LandingPage';
 import {
@@ -90,16 +90,43 @@ function PageLoader() {
   );
 }
 
+const pageTitles: Record<string, string> = {
+  '/login': 'Sign in', '/register': 'Register an institution', '/verify-email': 'Verify email',
+  '/activate-account': 'Activate account', '/change-temporary-password': 'Change temporary password',
+  '/privacy': 'Privacy policy', '/terms': 'Terms of use', '/forgot-password': 'Forgot password',
+  '/reset-password': 'Reset password', '/calculator-public': 'Attendance calculator',
+  '/admin': 'Admin dashboard', '/admin/setup': 'Campus setup', '/admin/teachers': 'Teachers',
+  '/admin/students': 'Students', '/admin/parents': 'Parents', '/admin/invitations': 'Invitations',
+  '/admin/settings': 'Institution settings', '/teacher': 'Teacher dashboard',
+  '/teacher/attendance': 'Attendance sessions', '/teacher/student-management': 'Student management',
+  '/student': 'Student dashboard', '/student/checkin': 'Attendance check-in',
+  '/student/biometrics': 'Biometric consent', '/parent': 'Parent dashboard', '/timetable': 'Timetable',
+  '/excuses': 'Attendance excuses', '/calculator': 'Attendance calculator', '/assistant': 'Attendance assistant',
+  '/reports': 'Reports', '/alerts': 'Alerts and calendar', '/security': 'Account security',
+};
+
+function PageTitle() {
+  const { pathname } = useLocation();
+  useEffect(() => {
+    const path = pathname.replace(/\/+$/, '') || '/';
+    const title = pageTitles[path] ?? (path.startsWith('/admin/academic/') ? 'Academic management' : undefined);
+    const site = import.meta.env.VITE_DEMO_MODE === 'true' ? 'AttendIQ Demo' : 'AttendIQ';
+    document.title = title ? `${title} | ${site}` : `${site} — Smart Campus and Attendance`;
+  }, [pathname]);
+  return null;
+}
+
 export function App() {
   return (
     <MotionConfig reducedMotion="user">
       <QueryClientProvider client={queryClient}>
         <BrowserRouter>
+          <PageTitle />
           <Suspense fallback={<PageLoader />}>
             <Routes>
               <Route path="/" element={<LandingPage />} />
               <Route path="/login" element={<LoginPage />} />
-              <Route path="/register" element={<RegisterPage />} />
+              <Route path="/register" element={<ServiceReadyRoute><RegisterPage /></ServiceReadyRoute>} />
               <Route path="/verify-email" element={<VerifyEmailPage />} />
               <Route path="/activate-account" element={<ActivateAccountPage />} />
               <Route path="/change-temporary-password" element={<TemporaryPasswordPage />} />
@@ -111,9 +138,11 @@ export function App() {
 
               <Route
                 element={
-                  <ProtectedRoute>
-                    <AppLayout />
-                  </ProtectedRoute>
+                  <ServiceReadyRoute>
+                    <ProtectedRoute>
+                      <AppLayout />
+                    </ProtectedRoute>
+                  </ServiceReadyRoute>
                 }
               >
                 <Route
@@ -266,7 +295,7 @@ function ColdStartBanner() {
       aria-live="polite"
       className="fixed bottom-4 left-4 z-50 max-w-sm rounded-lg border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs text-amber-900 shadow-lg dark:border-amber-800 dark:bg-amber-950/90 dark:text-amber-100"
     >
-      Waking cloud backend service… Free hosting instances can take 30–60 seconds on first request.
+      Waiting for AttendIQ to respond…
     </div>
   );
 }
