@@ -5,10 +5,13 @@ import com.attendiq.institution.Institution;
 import com.attendiq.user.User;
 import jakarta.persistence.*;
 import java.time.Instant;
+import java.time.LocalDate;
 
 @Entity
 @Table(name = "students")
 public class Student {
+
+    public enum EnrollmentStatus { ACTIVE, INACTIVE, GRADUATED }
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -31,6 +34,16 @@ public class Student {
 
     @Column(name = "admission_year")
     private Integer admissionYear;
+
+    @Column(name = "admission_number", length = 64)
+    private String admissionNumber;
+
+    @Column(name = "admission_date")
+    private LocalDate admissionDate;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "enrollment_status", nullable = false, length = 32)
+    private EnrollmentStatus enrollmentStatus = EnrollmentStatus.ACTIVE;
 
     @Column(name = "guardian_email", length = 200)
     private String guardianEmail;
@@ -58,6 +71,12 @@ public class Student {
     public void setRollNumber(String rollNumber) { this.rollNumber = rollNumber; }
     public Integer getAdmissionYear() { return admissionYear; }
     public void setAdmissionYear(Integer admissionYear) { this.admissionYear = admissionYear; }
+    public String getAdmissionNumber() { return admissionNumber; }
+    public void setAdmissionNumber(String admissionNumber) { this.admissionNumber = admissionNumber; }
+    public LocalDate getAdmissionDate() { return admissionDate; }
+    public void setAdmissionDate(LocalDate admissionDate) { this.admissionDate = admissionDate; }
+    public EnrollmentStatus getEnrollmentStatus() { return enrollmentStatus; }
+    public void setEnrollmentStatus(EnrollmentStatus enrollmentStatus) { this.enrollmentStatus = enrollmentStatus; }
     public String getGuardianEmail() { return guardianEmail; }
     public void setGuardianEmail(String guardianEmail) { this.guardianEmail = guardianEmail; }
     public String getGuardianPhone() { return guardianPhone; }

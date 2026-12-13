@@ -44,6 +44,7 @@ public class JwtService {
                 .claim("email", principal.getEmail())
                 .claim("role", principal.getRole().name())
                 .claim("institutionId", principal.getInstitutionId())
+                .claim("sessionVersion", principal.getSessionVersion())
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(exp))
                 .signWith(signingKey, Jwts.SIG.HS512)

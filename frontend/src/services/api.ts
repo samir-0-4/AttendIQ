@@ -6,8 +6,15 @@ function getCookie(name: string): string | null {
   return match ? decodeURIComponent(match[2]) : null;
 }
 
+const API_ROOT = (import.meta.env?.VITE_API_BASE_URL || '').replace(/\/+$/, '');
+
+export function apiUrl(path: string): string {
+  const normalized = path.startsWith('/') ? path : `/${path}`;
+  return `${API_ROOT}/api/v1${normalized}`;
+}
+
 export const api = axios.create({
-  baseURL: '/api/v1',
+  baseURL: `${API_ROOT}/api/v1`,
   withCredentials: true,
 });
 

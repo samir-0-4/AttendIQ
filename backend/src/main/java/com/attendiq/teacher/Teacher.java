@@ -10,6 +10,8 @@ import java.time.Instant;
 @Table(name = "teachers")
 public class Teacher {
 
+    public enum EmploymentStatus { ACTIVE, ON_LEAVE, FORMER }
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
@@ -35,6 +37,13 @@ public class Teacher {
     @Column(length = 150)
     private String specialization;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "employment_status", nullable = false, length = 32)
+    private EmploymentStatus employmentStatus = EmploymentStatus.ACTIVE;
+
+    @Column(name = "student_management_allowed", nullable = false)
+    private boolean studentManagementAllowed;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt = Instant.now();
 
@@ -57,4 +66,8 @@ public class Teacher {
     public void setDesignation(String designation) { this.designation = designation; }
     public String getSpecialization() { return specialization; }
     public void setSpecialization(String specialization) { this.specialization = specialization; }
+    public EmploymentStatus getEmploymentStatus() { return employmentStatus; }
+    public void setEmploymentStatus(EmploymentStatus employmentStatus) { this.employmentStatus = employmentStatus; }
+    public boolean isStudentManagementAllowed() { return studentManagementAllowed; }
+    public void setStudentManagementAllowed(boolean allowed) { this.studentManagementAllowed = allowed; }
 }

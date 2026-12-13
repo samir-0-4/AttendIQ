@@ -47,6 +47,7 @@ public class SecurityConfig {
     public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
         CookieCsrfTokenRepository csrfRepo = CookieCsrfTokenRepository.withHttpOnlyFalse();
         csrfRepo.setCookiePath("/");
+        csrfRepo.setCookieCustomizer(cookie -> cookie.sameSite(properties.getCookieSameSite()).secure(properties.isCookieSecure()));
 
         http
             .cors(cors -> cors.configurationSource(corsConfigurationSource()))
@@ -66,6 +67,7 @@ public class SecurityConfig {
                             || path.equals("/api/v1/auth/forgot-password")
                             || path.equals("/api/v1/auth/reset-password")
                             || path.equals("/api/v1/auth/verify-email")
+                            || path.equals("/api/v1/auth/activate-account")
                             || path.startsWith("/ws");
                 })
             )
@@ -85,6 +87,8 @@ public class SecurityConfig {
                     "/api/v1/auth/forgot-password",
                     "/api/v1/auth/reset-password",
                     "/api/v1/auth/verify-email",
+                    "/api/v1/auth/activate-account",
+                    "/api/v1/auth/logout",
                     "/api/v1/auth/csrf",
                     "/api/v1/calculator/**",
                     "/actuator/health",
@@ -125,13 +129,18 @@ public class SecurityConfig {
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
         CorsConfiguration config = new CorsConfiguration();
-        config.setAllowedOrigins(List.of(
-                properties.getFrontendUrl(),
+        var origins = new java.util.ArrayList<String>();
+        for (String origin : properties.getFrontendUrl().split(",")) {
+            if (!origin.isBlank()) origins.add(origin.trim());
+        }
+        origins.addAll(List.of(
                 "http://localhost:5173",
+                "http://127.0.0.1:5173",
                 "http://localhost:4173",
                 "http://localhost:3000",
                 "http://localhost"
         ));
+        config.setAllowedOrigins(origins);
         config.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
         config.setAllowedHeaders(List.of("Authorization", "Content-Type", "X-XSRF-TOKEN", "X-Idempotency-Key"));
         config.setExposedHeaders(List.of("Content-Disposition"));
@@ -149,6 +158,7 @@ public class SecurityConfig {
         @Override
         public void handle(HttpServletRequest request, HttpServletResponse response, Supplier<CsrfToken> csrfToken) {
             this.delegate.handle(request, response, csrfToken);
+            csrfToken.get();
         }
 
         @Override

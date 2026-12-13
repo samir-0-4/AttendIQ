@@ -13,6 +13,7 @@ import com.attendiq.student.StudentEnrollmentRepository;
 import com.attendiq.student.StudentRepository;
 import com.attendiq.timetable.LectureSession;
 import com.attendiq.timetable.LectureSessionRepository;
+import com.attendiq.timetable.LectureSessionAccess;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -39,6 +40,7 @@ public class RecognitionService {
     private final StudentRepository studentRepository;
     private final StudentEnrollmentRepository studentEnrollmentRepository;
     private final LectureSessionRepository sessionRepository;
+    private final LectureSessionAccess sessionAccess;
     private final InstitutionSettingsRepository settingsRepository;
     private final AttendanceService attendanceService;
     private final AiClientService aiClientService;
@@ -55,6 +57,7 @@ public class RecognitionService {
                               StudentRepository studentRepository,
                               StudentEnrollmentRepository studentEnrollmentRepository,
                               LectureSessionRepository sessionRepository,
+                              LectureSessionAccess sessionAccess,
                               InstitutionSettingsRepository settingsRepository,
                               AttendanceService attendanceService,
                               AiClientService aiClientService,
@@ -70,6 +73,7 @@ public class RecognitionService {
         this.studentRepository = studentRepository;
         this.studentEnrollmentRepository = studentEnrollmentRepository;
         this.sessionRepository = sessionRepository;
+        this.sessionAccess = sessionAccess;
         this.settingsRepository = settingsRepository;
         this.attendanceService = attendanceService;
         this.aiClientService = aiClientService;
@@ -84,7 +88,9 @@ public class RecognitionService {
     public record LivenessChallengeDto(String nonce, LivenessChallenge.ChallengeType challengeType, Instant expiresAt, String instruction) {}
     public record LiveVerifyResultDto(boolean verified, boolean matched, boolean livenessPassed, double confidence, String antiSpoofStatus, String message, AttendanceService.AttendanceRecordDto attendance) {}
     public record DetectedFaceDto(Long studentId, String studentName, String rollNumber, double confidence, List<Integer> boundingBox, boolean matched) {}
-    public record ClassroomRecognitionPreviewDto(Long lectureSessionId, int totalFacesDetected, int matchedCount, int unknownFacesCount, List<DetectedFaceDto> detections, String modelVersion, String aiMode) {}
+    private record PreviewClaims(Long institutionId, Long userId, Long sessionId, Instant openedAt,
+                                 Instant expiresAt, Set<Long> matchedStudents) {}
+    public record ClassroomRecognitionPreviewDto(Long lectureSessionId, String previewToken, int totalFacesDetected, int matchedCount, int unknownFacesCount, List<DetectedFaceDto> detections, String modelVersion, String aiMode) {}
 
     @Transactional(readOnly = true)
     public ConsentStatusDto getMyConsentStatus(Long targetStudentId) {
@@ -106,6 +112,9 @@ public class RecognitionService {
     @Transactional
     public ConsentStatusDto setConsent(Long targetStudentId, boolean consented, String ip) {
         var principal = SecurityUtils.currentUser();
+        if (consented && principal.getRole() != Role.STUDENT) {
+            throw new ForbiddenException("Only a student can grant their biometric consent.");
+        }
         Student student = resolveStudent(targetStudentId, principal.getRole(), principal.getId(), principal.getInstitutionId());
 
         BiometricConsent consent = consentRepository.findByStudentId(student.getId()).orElseGet(() -> {
@@ -145,8 +154,8 @@ public class RecognitionService {
     @Transactional
     public EnrollmentResultDto enrollStudentFace(Long studentId, List<MultipartFile> images) throws Exception {
         var principal = SecurityUtils.currentUser();
-        if (principal.getRole() == Role.PARENT) {
-            throw new ForbiddenException("Parents cannot enroll student biometrics.");
+        if (principal.getRole() != Role.STUDENT) {
+            throw new ForbiddenException("Only a student can enroll their own biometric samples.");
         }
         Student student = resolveStudent(studentId, principal.getRole(), principal.getId(), principal.getInstitutionId());
 
@@ -154,8 +163,8 @@ public class RecognitionService {
         if (consent == null || !consent.isConsented()) {
             throw new BusinessException("Explicit biometric consent must be granted before face enrollment.");
         }
-        if (images == null || images.isEmpty()) {
-            throw new BusinessException("At least one face sample image is required.");
+        if (images == null || images.size() < 3 || images.size() > 5) {
+            throw new BusinessException("Upload three to five distinct face samples.");
         }
 
         List<byte[]> bytesList = new ArrayList<>();
@@ -166,8 +175,8 @@ public class RecognitionService {
                 namesList.add(img.getOriginalFilename() != null ? img.getOriginalFilename() : "sample.jpg");
             }
         }
-        if (bytesList.isEmpty()) {
-            throw new BusinessException("Uploaded face images are empty.");
+        if (bytesList.size() < 3 || bytesList.stream().map(CryptoUtil::sha256Hex).distinct().count() != bytesList.size()) {
+            throw new BusinessException("Upload at least three distinct face samples.");
         }
 
         long t0 = System.currentTimeMillis();
@@ -178,15 +187,18 @@ public class RecognitionService {
         String aiMode = aiResp.path("ai_mode").asText("REAL");
         logInference(student.getInstitution(), "FACE_ENROLL", modelVersion, aiMode, latency, aiResp.path("success").asBoolean(false));
 
-        if (!aiResp.path("success").asBoolean(false)) {
-            throw new BusinessException(aiResp.path("message").asText("Face enrollment rejected by quality or detection check."));
+        if (!aiResp.path("success").asBoolean(false) || aiResp.path("samples").size() < 3) {
+            throw new BusinessException("At least three samples must pass face detection and quality checks.");
         }
-
-        // Deactivate previous enrollment for clean re-enrollment
-        enrollmentRepository.findByStudentIdAndActiveTrue(student.getId()).forEach(prev -> {
-            prev.setActive(false);
-            enrollmentRepository.save(prev);
-        });
+        for (JsonNode sample : aiResp.path("samples")) {
+            if (!sample.path("embedding").isArray() || sample.path("embedding").size() != 128) {
+                throw new BusinessException("The face service returned an invalid sample.");
+            }
+        }
+        embeddingRepository.deleteByStudentId(student.getId());
+        enrollmentRepository.deleteByStudentId(student.getId());
+        embeddingRepository.flush();
+        enrollmentRepository.flush();
 
         FaceEnrollment enrollment = new FaceEnrollment();
         enrollment.setInstitution(student.getInstitution());
@@ -235,13 +247,8 @@ public class RecognitionService {
         LectureSession session = sessionRepository.findWithDetailsByIdAndInstitutionId(lectureSessionId, principal.getInstitutionId())
                 .orElseThrow(() -> new ResourceNotFoundException("Lecture session not found"));
 
-        if (session.getStatus() != LectureSession.SessionStatus.OPEN) {
-            throw new BusinessException("Lecture session is not open for attendance.");
-        }
-        if (!studentEnrollmentRepository.existsByStudentIdAndClassSectionIdAndStatus(
-                student.getId(), session.getClassSection().getId(), "ACTIVE")) {
-            throw new ForbiddenException("You are not enrolled in this class section.");
-        }
+        sessionAccess.requireStudentCheckIn(session, student);
+        requireConsent(student.getId());
 
         LivenessChallenge.ChallengeType[] types = {
                 LivenessChallenge.ChallengeType.BLINK,
@@ -261,8 +268,8 @@ public class RecognitionService {
 
         String instruction = switch (chosen) {
             case BLINK -> "Blink naturally 1–2 times while looking at the camera.";
-            case HEAD_LEFT -> "Turn your head slightly to the left, then back to center.";
-            case HEAD_RIGHT -> "Turn your head slightly to the right, then back to center.";
+            case HEAD_LEFT -> "Face the camera when recording starts. Move slightly to your left and hold there.";
+            case HEAD_RIGHT -> "Face the camera when recording starts. Move slightly to your right and hold there.";
             case BLINK_AND_TURN -> "Blink naturally and turn your head slightly.";
         };
         return new LivenessChallengeDto(ch.getNonce(), chosen, ch.getExpiresAt(), instruction);
@@ -279,7 +286,7 @@ public class RecognitionService {
         rateLimitService.checkLimit("live-verify:" + student.getId(),
                 Math.max(3, settings.getMaxBiometricAttemptsPerSession() * 3), 300);
 
-        LivenessChallenge ch = challengeRepository.findByNonce(nonce)
+        LivenessChallenge ch = challengeRepository.findByNonceAndStudentId(nonce, student.getId())
                 .orElseThrow(() -> new BusinessException("Invalid liveness challenge."));
         if (!ch.getStudent().getId().equals(student.getId())) {
             throw new ForbiddenException("Challenge does not belong to current student.");
@@ -292,11 +299,14 @@ public class RecognitionService {
         }
 
         LectureSession session = ch.getLectureSession();
-        if (session.getStatus() != LectureSession.SessionStatus.OPEN) {
-            throw new BusinessException("Lecture session is no longer open.");
+        sessionAccess.requireStudentCheckIn(session, student);
+        requireConsent(student.getId());
+        if (session.getOpenedAt() != null && ch.getCreatedAt().isBefore(session.getOpenedAt())) {
+            throw new BusinessException("The lecture was reopened. Request a new liveness challenge.");
         }
-
-        List<FaceEmbedding> stored = embeddingRepository.findByStudentIdAndEnrollmentActiveTrue(student.getId());
+        String model = activeFaceModel();
+        List<FaceEmbedding> stored = embeddingRepository.findByStudentIdAndEnrollmentActiveTrue(student.getId())
+                .stream().filter(embedding -> model.equals(embedding.getModelVersion())).toList();
         if (stored.isEmpty()) {
             throw new BusinessException("No active face enrollment found. Enroll your face or use QR attendance.");
         }
@@ -311,8 +321,9 @@ public class RecognitionService {
         for (MultipartFile f : frames) {
             if (!f.isEmpty()) frameBytes.add(f.getBytes());
         }
-        if (frameBytes.isEmpty()) {
-            throw new BusinessException("At least one camera frame is required.");
+        if (frameBytes.size() < 3 || frameBytes.size() > 6
+                || frameBytes.stream().map(CryptoUtil::sha256Hex).distinct().count() != frameBytes.size()) {
+            throw new BusinessException("Capture three to six distinct frames to complete the challenge.");
         }
 
         ch.setUsedAt(Instant.now());
@@ -321,9 +332,10 @@ public class RecognitionService {
         JsonNode aiResp = aiClientService.verifyLive(frameBytes, ch.getChallengeType().name(), refVectors);
         long latency = System.currentTimeMillis() - t0;
 
-        boolean verified = aiResp.path("verified").asBoolean(false);
         boolean matched = aiResp.path("matched").asBoolean(false);
         boolean livenessPassed = aiResp.path("liveness_passed").asBoolean(false);
+        boolean verified = aiResp.path("verified").asBoolean(false) && matched && livenessPassed
+                && model.equals(aiResp.path("model_version").asText());
         double confidence = aiResp.path("confidence").asDouble(0.0);
         String antiSpoofStatus = aiResp.path("anti_spoof_status").asText("UNKNOWN");
         String message = aiResp.path("message").asText("Verification completed");
@@ -340,7 +352,7 @@ public class RecognitionService {
 
         AttendanceStatus status = AttendanceStatus.PRESENT;
         if (session.getOpenedAt() != null
-                && Instant.now().isAfter(session.getOpenedAt().plus(settings.getLateWindowMinutes(), ChronoUnit.MINUTES))) {
+                && Instant.now().isAfter(sessionAccess.startsAt(session).plus(settings.getLateWindowMinutes(), ChronoUnit.MINUTES))) {
             status = AttendanceStatus.LATE;
         }
 
@@ -364,12 +376,16 @@ public class RecognitionService {
         var principal = SecurityUtils.currentUser();
         LectureSession session = sessionRepository.findWithDetailsByIdAndInstitutionId(sessionId, principal.getInstitutionId())
                 .orElseThrow(() -> new ResourceNotFoundException("Lecture session not found"));
-        if (principal.getRole() == Role.TEACHER && !session.getTeacher().getUser().getId().equals(principal.getId())) {
-            throw new ForbiddenException("Teachers can only run classroom recognition on their own sessions.");
+        sessionAccess.requireStaff(session);
+        sessionAccess.requireOpenCheckIn(session);
+        if (!Double.isFinite(threshold) || threshold < 0.55 || threshold > 1 || image.isEmpty()) {
+            throw new BusinessException("Upload a classroom photo and use a valid similarity threshold.");
         }
-
-        List<Student> roster = studentEnrollmentRepository.findByClassSectionIdAndStatus(session.getClassSection().getId(), "ACTIVE")
-                .stream().map(e -> e.getStudent()).toList();
+        rateLimitService.checkLimit("classroom-recognition:" + principal.getId(), 12, 60);
+        String currentModel = activeFaceModel();
+        List<Student> roster = studentEnrollmentRepository.findEffectiveRoster(
+                        principal.getInstitutionId(), session.getClassSection().getId(), session.getSessionDate())
+                .stream().map(enrollment -> enrollment.getStudent()).toList();
         if (roster.isEmpty()) {
             throw new BusinessException("No students are enrolled in this class section.");
         }
@@ -382,7 +398,10 @@ public class RecognitionService {
         }
 
         Map<String, List<List<Double>>> rosterEmbeddings = new LinkedHashMap<>();
+        Set<Long> consented = consentRepository.findByStudentIdInAndConsentedTrue(rosterIds).stream()
+                .map(consent -> consent.getStudent().getId()).collect(java.util.stream.Collectors.toSet());
         for (FaceEmbedding fe : embeddingRepository.findByStudentIdInAndEnrollmentActiveTrue(rosterIds)) {
+            if (!currentModel.equals(fe.getModelVersion()) || !consented.contains(fe.getStudent().getId())) continue;
             String json = CryptoUtil.decryptAesGcm(fe.getEmbeddingEncrypted(), properties.getBiometric().getEncryptionKey());
             List<Double> vec = objectMapper.readValue(json, new TypeReference<>() {});
             rosterEmbeddings.computeIfAbsent(String.valueOf(fe.getStudent().getId()), k -> new ArrayList<>()).add(vec);
@@ -400,6 +419,9 @@ public class RecognitionService {
         String aiMode = aiResp.path("ai_mode").asText("REAL");
         logInference(session.getInstitution(), "CLASSROOM_RECOGNIZE", modelVersion, aiMode, latency, aiResp.path("success").asBoolean(false));
 
+        if (!aiResp.path("success").asBoolean(false) || !currentModel.equals(modelVersion)) {
+            throw new BusinessException("The photo could not be analyzed. Use manual or QR attendance.");
+        }
         List<DetectedFaceDto> detections = new ArrayList<>();
         Set<Long> matchedIds = new HashSet<>();
         int unknownCount = 0;
@@ -413,8 +435,10 @@ public class RecognitionService {
             if (matched) {
                 long sId = Long.parseLong(d.path("student_id").asText());
                 Student st = studentMap.get(sId);
-                if (st != null && matchedIds.add(sId)) {
-                    detections.add(new DetectedFaceDto(st.getId(), st.getUser().getFullName(), st.getRollNumber(), conf, bbox, true));
+                if (st != null && consented.contains(sId)) {
+                    boolean first = matchedIds.add(sId);
+                    String name = first ? st.getUser().getFullName() : "Duplicate: " + st.getUser().getFullName();
+                    detections.add(new DetectedFaceDto(st.getId(), name, st.getRollNumber(), conf, bbox, first));
                 }
             } else {
                 unknownCount++;
@@ -422,8 +446,12 @@ public class RecognitionService {
             }
         }
 
+        PreviewClaims claims = new PreviewClaims(principal.getInstitutionId(), principal.getId(), sessionId,
+                session.getOpenedAt(), Instant.now().plusSeconds(600), matchedIds);
+        String previewToken = CryptoUtil.encryptAesGcm(objectMapper.writeValueAsString(claims), previewKey());
         return new ClassroomRecognitionPreviewDto(
                 sessionId,
+                previewToken,
                 aiResp.path("total_faces_detected").asInt(detections.size()),
                 matchedIds.size(),
                 unknownCount,
@@ -435,26 +463,48 @@ public class RecognitionService {
 
     @Transactional
     public List<AttendanceService.AttendanceRecordDto> confirmClassroomMatches(
-            Long sessionId, List<Long> presentStudentIds, AttendanceMethod method) {
+            Long sessionId, List<Long> presentStudentIds, String previewToken) {
+        var principal = SecurityUtils.currentUser();
+        var session = sessionAccess.lockSession(sessionId, principal.getInstitutionId());
+        sessionAccess.requireStaff(session);
+        sessionAccess.requireOpenCheckIn(session);
+        PreviewClaims claims;
+        try {
+            claims = objectMapper.readValue(CryptoUtil.decryptAesGcm(previewToken, previewKey()), PreviewClaims.class);
+        } catch (Exception exception) {
+            throw new BusinessException("The photo preview is invalid. Analyze a photo again.");
+        }
+        if (!claims.institutionId().equals(principal.getInstitutionId()) || !claims.userId().equals(principal.getId())
+                || !claims.sessionId().equals(sessionId) || !Objects.equals(claims.openedAt(), session.getOpenedAt())
+                || !Instant.now().isBefore(claims.expiresAt()) || !claims.matchedStudents().containsAll(presentStudentIds)) {
+            throw new ForbiddenException("The photo preview cannot confirm these students in this session.");
+        }
         List<AttendanceService.AttendanceRecordDto> saved = new ArrayList<>();
-        AttendanceMethod effectiveMethod = (method == AttendanceMethod.FACE_REALTIME)
-                ? AttendanceMethod.FACE_REALTIME
-                : AttendanceMethod.FACE_CLASSROOM_PHOTO;
-
-        // Note: Only confirmed matched students are marked PRESENT; undetected students are NOT auto-marked ABSENT.
         for (Long studentId : new LinkedHashSet<>(presentStudentIds)) {
-            saved.add(attendanceService.markSingle(
-                    sessionId,
-                    studentId,
-                    AttendanceStatus.PRESENT,
-                    effectiveMethod,
-                    null,
-                    "Confirmed via " + effectiveMethod.name(),
-                    null,
-                    false
-            ));
+            requireConsent(studentId);
+            saved.add(attendanceService.markSingle(sessionId, studentId, AttendanceStatus.PRESENT,
+                    AttendanceMethod.FACE_CLASSROOM_PHOTO, null, "Teacher confirmed a classroom photo match",
+                    "classroom-photo:" + sessionId + ":" + studentId, false));
         }
         return saved;
+    }
+
+    private void requireConsent(Long studentId) {
+        if (!consentRepository.findByStudentId(studentId).map(BiometricConsent::isConsented).orElse(false)) {
+            throw new BusinessException("Biometric consent is required. Use manual or QR attendance.");
+        }
+    }
+
+    private String activeFaceModel() {
+        JsonNode status = aiClientService.getStatus();
+        if (status == null || !status.path("ai_available").asBoolean(false)) {
+            throw new BusinessException("Face recognition is unavailable. Use manual or QR attendance.");
+        }
+        return status.path("model_version").asText();
+    }
+
+    private String previewKey() {
+        return CryptoUtil.hmacSha256Hex(properties.getJwt().getSecret(), "attendiq:classroom-photo-preview");
     }
 
     private Student resolveStudent(Long targetStudentId, Role role, Long userId, Long instId) {

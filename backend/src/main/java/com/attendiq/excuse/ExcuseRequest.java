@@ -13,7 +13,7 @@ import java.time.LocalDate;
 public class ExcuseRequest {
 
     public enum ExcuseCategory { MEDICAL, FAMILY, PERSONAL, OFFICIAL_EVENT, EMERGENCY, OTHER }
-    public enum ExcuseStatus { PENDING, UNDER_REVIEW, APPROVED, REJECTED, ON_HOLD, CLARIFICATION_REQUIRED }
+    public enum ExcuseStatus { PENDING, UNDER_REVIEW, APPROVED, REJECTED, ON_HOLD, CLARIFICATION_REQUIRED, WITHDRAWN }
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

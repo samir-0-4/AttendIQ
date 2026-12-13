@@ -6,11 +6,12 @@ import com.attendiq.notification.NotificationService;
 import com.attendiq.security.Role;
 import com.attendiq.security.SecurityUtils;
 import com.attendiq.student.Student;
+import com.attendiq.student.StudentEnrollmentRepository;
 import com.attendiq.student.StudentRepository;
 import com.attendiq.teacher.Teacher;
 import com.attendiq.teacher.TeacherRepository;
 import com.attendiq.timetable.LectureSession;
-import com.attendiq.timetable.LectureSessionRepository;
+import com.attendiq.timetable.LectureSessionAccess;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -23,7 +24,8 @@ public class AttendanceCorrectionService {
 
     private final AttendanceCorrectionRepository correctionRepository;
     private final AttendanceRecordRepository attendanceRepository;
-    private final LectureSessionRepository sessionRepository;
+    private final LectureSessionAccess sessionAccess;
+    private final StudentEnrollmentRepository enrollments;
     private final StudentRepository studentRepository;
     private final TeacherRepository teacherRepository;
     private final AttendanceService attendanceService;
@@ -32,7 +34,7 @@ public class AttendanceCorrectionService {
 
     public AttendanceCorrectionService(AttendanceCorrectionRepository correctionRepository,
                                        AttendanceRecordRepository attendanceRepository,
-                                       LectureSessionRepository sessionRepository,
+                                       LectureSessionAccess sessionAccess, StudentEnrollmentRepository enrollments,
                                        StudentRepository studentRepository,
                                        TeacherRepository teacherRepository,
                                        AttendanceService attendanceService,
@@ -40,7 +42,8 @@ public class AttendanceCorrectionService {
                                        AuditService auditService) {
         this.correctionRepository = correctionRepository;
         this.attendanceRepository = attendanceRepository;
-        this.sessionRepository = sessionRepository;
+        this.sessionAccess = sessionAccess;
+        this.enrollments = enrollments;
         this.studentRepository = studentRepository;
         this.teacherRepository = teacherRepository;
         this.attendanceService = attendanceService;
@@ -60,11 +63,24 @@ public class AttendanceCorrectionService {
         var principal = SecurityUtils.currentUser();
         Student student = studentRepository.findByUserId(principal.getId())
                 .orElseThrow(() -> new ResourceNotFoundException("Student profile not found"));
-        LectureSession session = sessionRepository.findWithDetailsByIdAndInstitutionId(lectureSessionId, principal.getInstitutionId())
-                .orElseThrow(() -> new ResourceNotFoundException("Lecture session not found"));
+        if (principal.getRole() != Role.STUDENT) throw new ForbiddenException("Only students can request corrections.");
+        if (requestedStatus == AttendanceStatus.NOT_MARKED) throw new BusinessException("Select an attendance status.");
+        LectureSession session = sessionAccess.lockSession(lectureSessionId, principal.getInstitutionId());
+        if (!sessionAccess.isFinalized(session)) throw new BusinessException("Corrections require a finalized lecture.");
+        if (!enrollments.isEnrolledOn(principal.getInstitutionId(), student.getId(),
+                session.getClassSection().getId(), session.getSessionDate())) {
+            throw new ForbiddenException("You were not enrolled in this lecture.");
+        }
+        if (correctionRepository.existsByLectureSessionIdAndStudentIdAndStatus(
+                lectureSessionId, student.getId(), AttendanceCorrection.CorrectionStatus.PENDING)) {
+            throw new ConflictException("You already have a pending correction for this lecture.");
+        }
 
         AttendanceRecord existing = attendanceRepository.findByLectureSessionIdAndStudentId(lectureSessionId, student.getId())
                 .orElse(null);
+        if (existing != null && existing.getStatus() == requestedStatus) {
+            throw new BusinessException("Your attendance already has the requested status.");
+        }
 
         AttendanceCorrection c = new AttendanceCorrection();
         c.setInstitution(session.getInstitution());
@@ -97,9 +113,13 @@ public class AttendanceCorrectionService {
         } else if (principal.getRole() == Role.TEACHER) {
             Teacher teacher = teacherRepository.findByUserId(principal.getId())
                     .orElseThrow(() -> new ResourceNotFoundException("Teacher profile not found"));
-            list = correctionRepository.findByLectureSessionTeacherIdOrderByCreatedAtDesc(teacher.getId());
-        } else {
+            list = correctionRepository.findByLectureSessionTeacherIdOrderByCreatedAtDesc(teacher.getId()).stream()
+                    .filter(correction -> sessionAccess.canManageAsTeacher(correction.getLectureSession()))
+                    .toList();
+        } else if (principal.getRole() == Role.ADMIN) {
             list = correctionRepository.findByInstitutionIdOrderByCreatedAtDesc(principal.getInstitutionId());
+        } else {
+            throw new ForbiddenException("Attendance corrections are not available to this account.");
         }
         return list.stream().map(AttendanceCorrectionService::toDto).toList();
     }
@@ -107,13 +127,14 @@ public class AttendanceCorrectionService {
     @Transactional
     public CorrectionDto review(Long correctionId, boolean approve, String reviewComment) {
         var principal = SecurityUtils.currentUser();
+        Long sessionId = correctionRepository.findSessionId(correctionId, principal.getInstitutionId())
+                .orElseThrow(() -> new ResourceNotFoundException("Correction request not found"));
+        LectureSession session = sessionAccess.lockSession(sessionId, principal.getInstitutionId());
+        sessionAccess.requireStaff(session);
         AttendanceCorrection c = correctionRepository.findByIdAndInstitutionId(correctionId, principal.getInstitutionId())
                 .orElseThrow(() -> new ResourceNotFoundException("Correction request not found"));
-
-        if (principal.getRole() == Role.TEACHER
-                && !c.getLectureSession().getTeacher().getUser().getId().equals(principal.getId())) {
-            throw new ForbiddenException("Teachers can only review corrections for their own lecture sessions.");
-        }
+        if (!sessionAccess.isFinalized(session)) throw new BusinessException("Close this lecture before reviewing its corrections.");
+        if (reviewComment == null || reviewComment.isBlank()) throw new BusinessException("Enter a decision reason.");
         if (c.getStatus() != AttendanceCorrection.CorrectionStatus.PENDING) {
             throw new BusinessException("Correction request has already been reviewed.");
         }

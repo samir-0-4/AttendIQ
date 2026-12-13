@@ -62,7 +62,7 @@ class DocumentAnalysisResponse(BaseModel):
 class PredictionRequest(BaseModel):
     current_percentage: float
     total_conducted: int
-    total_attended: int
+    total_attended: float
     recent_absences_14d: int = 0
     consecutive_absences: int = 0
     remaining_lectures: int = 0

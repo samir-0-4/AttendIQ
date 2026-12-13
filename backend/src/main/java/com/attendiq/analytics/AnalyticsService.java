@@ -1,11 +1,9 @@
 package com.attendiq.analytics;
 
 import com.attendiq.attendance.*;
-import com.attendiq.common.ForbiddenException;
 import com.attendiq.common.ResourceNotFoundException;
 import com.attendiq.institution.InstitutionSettings;
 import com.attendiq.institution.InstitutionSettingsRepository;
-import com.attendiq.parent.ParentStudentLinkRepository;
 import com.attendiq.recognition.AiClientService;
 import com.attendiq.security.Role;
 import com.attendiq.security.SecurityUtils;
@@ -17,6 +15,7 @@ import com.attendiq.teacher.TeacherAssignmentRepository;
 import com.attendiq.teacher.TeacherRepository;
 import com.attendiq.timetable.LectureSession;
 import com.attendiq.timetable.LectureSessionRepository;
+import com.attendiq.timetable.LectureSessionAccess;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Service;
@@ -34,38 +33,37 @@ public class AnalyticsService {
     private final StudentEnrollmentRepository enrollmentRepository;
     private final TeacherAssignmentRepository teacherAssignmentRepository;
     private final LectureSessionRepository sessionRepository;
-    private final AttendanceRecordRepository attendanceRepository;
+    private final LectureSessionAccess sessionAccess;
     private final InstitutionSettingsRepository settingsRepository;
-    private final ParentStudentLinkRepository parentLinkRepository;
     private final AttendancePredictionRepository predictionRepository;
     private final AttendanceService attendanceService;
     private final AiClientService aiClientService;
     private final ObjectMapper objectMapper;
+    private final CalculatorService calculator;
 
     public AnalyticsService(StudentRepository studentRepository,
                             TeacherRepository teacherRepository,
                             StudentEnrollmentRepository enrollmentRepository,
                             TeacherAssignmentRepository teacherAssignmentRepository,
                             LectureSessionRepository sessionRepository,
-                            AttendanceRecordRepository attendanceRepository,
+                            LectureSessionAccess sessionAccess,
                             InstitutionSettingsRepository settingsRepository,
-                            ParentStudentLinkRepository parentLinkRepository,
                             AttendancePredictionRepository predictionRepository,
                             AttendanceService attendanceService,
                             AiClientService aiClientService,
-                            ObjectMapper objectMapper) {
+                            ObjectMapper objectMapper, CalculatorService calculator) {
         this.studentRepository = studentRepository;
         this.teacherRepository = teacherRepository;
         this.enrollmentRepository = enrollmentRepository;
         this.teacherAssignmentRepository = teacherAssignmentRepository;
         this.sessionRepository = sessionRepository;
-        this.attendanceRepository = attendanceRepository;
+        this.sessionAccess = sessionAccess;
         this.settingsRepository = settingsRepository;
-        this.parentLinkRepository = parentLinkRepository;
         this.predictionRepository = predictionRepository;
         this.attendanceService = attendanceService;
         this.aiClientService = aiClientService;
         this.objectMapper = objectMapper;
+        this.calculator = calculator;
     }
 
     public record DailyTrendPoint(LocalDate date, int present, int absent, int late, int excused, double percentage) {}
@@ -109,28 +107,33 @@ public class AnalyticsService {
 
     @Transactional(readOnly = true)
     public DashboardAnalyticsDto getOverview(LocalDate from, LocalDate to) {
-        Long instId = SecurityUtils.currentInstitutionId();
-        LocalDate start = from != null ? from : LocalDate.now().minusDays(29);
-        LocalDate end = to != null ? to : LocalDate.now();
+        var principal = SecurityUtils.currentUser();
+        Long instId = principal.getInstitutionId();
+        LocalDate today = attendanceService.institutionToday(instId);
+        InstitutionSettings settings = settingsRepository.findByInstitutionId(instId).orElseGet(InstitutionSettings::new);
+        List<AttendanceRecord> records = attendanceService.conductedRecords(from, to);
+        long totalStudents;
+        long totalTeachers;
+        long activeSessions;
+        if (principal.getRole() == Role.TEACHER) {
+            Teacher teacher = teacherRepository.findByUserId(principal.getId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Teacher profile not found"));
+            totalStudents = assignedStudents(teacher, today, instId).size();
+            totalTeachers = 1;
+            activeSessions = sessionRepository.findByTeacherIdAndSessionDateBetweenOrderBySessionDateAscStartTimeAsc(
+                    teacher.getId(), today, today).stream()
+                    .filter(session -> session.getStatus() == LectureSession.SessionStatus.OPEN)
+                    .filter(sessionAccess::canManageAsTeacher).count();
+        } else {
+            totalStudents = studentRepository.countByInstitutionId(instId);
+            totalTeachers = teacherRepository.countByInstitutionId(instId);
+            activeSessions = sessionRepository.countByInstitutionIdAndStatus(instId, LectureSession.SessionStatus.OPEN);
+        }
 
-        long totalStudents = studentRepository.countByInstitutionId(instId);
-        long totalTeachers = teacherRepository.countByInstitutionId(instId);
-        long activeSessions = sessionRepository.countByInstitutionIdAndStatus(instId, LectureSession.SessionStatus.OPEN);
-
-        List<AttendanceRecord> records = attendanceRepository
-                .findByInstitutionIdAndLectureSessionSessionDateBetween(instId, start, end)
-                .stream()
-                .filter(r -> r.getLectureSession().getStatus() != LectureSession.SessionStatus.CANCELLED)
-                .filter(r -> r.getStatus() != AttendanceStatus.NOT_MARKED)
-                .toList();
-
-        LocalDate today = LocalDate.now();
-        long todayMarked = records.stream().filter(r -> r.getLectureSession().getSessionDate().equals(today)).count();
-        long todayPresent = records.stream().filter(r -> r.getLectureSession().getSessionDate().equals(today)
-                && (r.getStatus() == AttendanceStatus.PRESENT || r.getStatus() == AttendanceStatus.LATE)).count();
-
-        long attendedAll = records.stream().filter(r -> r.getStatus() != AttendanceStatus.ABSENT).count();
-        double overallPct = records.isEmpty() ? 0.0 : round2((attendedAll * 100.0) / records.size());
+        var todayRecords = records.stream().filter(record -> record.getLectureSession().getSessionDate().equals(today)).toList();
+        long todayMarked = todayRecords.size();
+        long todayPresent = AttendanceCalculation.count(todayRecords, settings).present();
+        double overallPct = AttendanceCalculation.count(records, settings).percentage();
 
         Map<LocalDate, List<AttendanceRecord>> byDate = new TreeMap<>();
         for (AttendanceRecord r : records) {
@@ -138,19 +141,9 @@ public class AnalyticsService {
         }
         List<DailyTrendPoint> trend = new ArrayList<>();
         for (var e : byDate.entrySet()) {
-            int p = 0, a = 0, l = 0, ex = 0;
-            for (AttendanceRecord r : e.getValue()) {
-                switch (r.getStatus()) {
-                    case PRESENT -> p++;
-                    case ABSENT -> a++;
-                    case LATE -> l++;
-                    case EXCUSED -> ex++;
-                    case NOT_MARKED -> {}
-                }
-            }
-            int tot = p + a + l + ex;
-            double pct = tot == 0 ? 0.0 : round2(((p + l + ex) * 100.0) / tot);
-            trend.add(new DailyTrendPoint(e.getKey(), p, a, l, ex, pct));
+            var counts = AttendanceCalculation.count(e.getValue(), settings);
+            trend.add(new DailyTrendPoint(e.getKey(), counts.present(), counts.absent(),
+                    counts.late(), counts.excused(), counts.percentage()));
         }
 
         Map<String, List<AttendanceRecord>> byDept = new HashMap<>();
@@ -162,8 +155,7 @@ public class AnalyticsService {
         }
 
         List<DepartmentMetric> deptMetrics = byDept.entrySet().stream().map(e -> {
-            long ok = e.getValue().stream().filter(r -> r.getStatus() != AttendanceStatus.ABSENT).count();
-            double pct = round2((ok * 100.0) / e.getValue().size());
+            double pct = AttendanceCalculation.count(e.getValue(), settings).percentage();
             return new DepartmentMetric(e.getKey(), e.getValue().size(), pct);
         }).toList();
 
@@ -176,66 +168,41 @@ public class AnalyticsService {
 
     @Transactional
     public PredictionResultDto predictForStudent(Long studentId) {
+        return predictForStudent(studentId, true);
+    }
+
+    private PredictionResultDto predictForStudent(Long studentId, boolean individualForecast) {
         var principal = SecurityUtils.currentUser();
         Student student = studentRepository.findByIdAndInstitutionId(studentId, principal.getInstitutionId())
                 .orElseThrow(() -> new ResourceNotFoundException("Student not found"));
 
-        if (principal.getRole() == Role.STUDENT && !student.getUser().getId().equals(principal.getId())) {
-            throw new ForbiddenException("Students may only view their own attendance predictions.");
-        }
-        if (principal.getRole() == Role.PARENT) {
-            boolean linked = parentLinkRepository.findByStudentId(student.getId()).stream()
-                    .anyMatch(l -> l.isAuthorized() && l.isConsentGrantedByStudent()
-                            && l.getParent().getUser().getId().equals(principal.getId()));
-            if (!linked) {
-                throw new ForbiddenException("Parent is not authorized for this student.");
-            }
-        }
-
-        InstitutionSettings settings = settingsRepository.findByInstitutionId(student.getInstitution().getId())
-                .orElseGet(InstitutionSettings::new);
-        double threshold = settings.getRequiredAttendancePercentage().doubleValue();
-
-        var summary = attendanceService.computeSummaryForStudent(student);
-        List<AttendanceRecord> history = attendanceRepository
-                .findByStudentIdOrderByLectureSessionSessionDateDescLectureSessionStartTimeDesc(student.getId())
-                .stream()
-                .filter(r -> r.getLectureSession().getStatus() != LectureSession.SessionStatus.CANCELLED)
-                .filter(r -> r.getStatus() != AttendanceStatus.NOT_MARKED)
-                .toList();
-
-        LocalDate fourteenDaysAgo = LocalDate.now().minusDays(14);
+        var summary = attendanceService.getStudentSummary(studentId);
+        var history = attendanceService.getStudentConductedHistory(studentId);
+        LocalDate fourteenDaysAgo = attendanceService.institutionToday(principal.getInstitutionId()).minusDays(14);
         long recentAbsences = history.stream()
-                .filter(r -> !r.getLectureSession().getSessionDate().isBefore(fourteenDaysAgo))
-                .filter(r -> r.getStatus() == AttendanceStatus.ABSENT)
+                .filter(record -> !record.sessionDate().isBefore(fourteenDaysAgo))
+                .filter(record -> record.status() == AttendanceStatus.ABSENT)
                 .count();
-
         int consecutiveAbsences = 0;
-        for (AttendanceRecord r : history) {
-            if (r.getStatus() == AttendanceStatus.ABSENT) consecutiveAbsences++;
-            else break;
+        for (var record : history) {
+            if (record.status() != AttendanceStatus.ABSENT) break;
+            consecutiveAbsences++;
         }
-
-        List<Long> sectionIds = enrollmentRepository.findByStudentIdAndStatus(student.getId(), "ACTIVE")
-                .stream().map(e -> e.getClassSection().getId()).toList();
-        int remainingLectures = sectionIds.isEmpty() ? 0 : sessionRepository
-                .findByClassSectionIdInAndSessionDateBetweenOrderBySessionDateAscStartTimeAsc(
-                        sectionIds, LocalDate.now().plusDays(1), LocalDate.now().plusDays(60))
-                .stream()
-                .filter(s -> s.getStatus() == LectureSession.SessionStatus.SCHEDULED)
-                .toList().size();
+        int remainingLectures = summary.remainingLectures();
+        double threshold = summary.requiredPercentage();
 
         Map<String, Object> features = Map.of(
                 "current_percentage", summary.overallPercentage(),
                 "total_conducted", summary.totalLectures(),
-                "total_attended", summary.presentCount() + summary.lateCount() + summary.excusedCount(),
+                "total_attended", summary.weightedAttended(),
                 "recent_absences_14d", recentAbsences,
                 "consecutive_absences", consecutiveAbsences,
                 "remaining_lectures", remainingLectures,
                 "required_percentage", threshold
         );
 
-        JsonNode aiPred = aiClientService.predictAttendance(features);
+        JsonNode aiPred = individualForecast && summary.totalLectures() > 0
+                ? aiClientService.predictAttendance(features) : null;
         double projectedPct;
         int riskScore;
         AttendancePrediction.RiskLevel riskLevel;
@@ -243,10 +210,17 @@ public class AnalyticsService {
         List<String> factors = new ArrayList<>();
         List<String> recommendations = new ArrayList<>();
 
-        if (aiPred != null && aiPred.has("risk_score")) {
+        if (summary.totalLectures() == 0) {
+            projectedPct = 0;
+            riskScore = 0;
+            riskLevel = AttendancePrediction.RiskLevel.LOW;
+            methodology = "no_finalized_attendance";
+            factors.add("There are no finalized attendance records for this view.");
+        } else if (aiPred != null && aiPred.path("risk_score").isNumber()) {
             projectedPct = aiPred.path("projected_percentage").asDouble(summary.overallPercentage());
-            riskScore = aiPred.path("risk_score").asInt(0);
-            riskLevel = AttendancePrediction.RiskLevel.valueOf(aiPred.path("risk_level").asText("LOW"));
+            projectedPct = Double.isFinite(projectedPct) ? Math.clamp(projectedPct, 0, 100) : summary.overallPercentage();
+            riskScore = Math.clamp(aiPred.path("risk_score").asInt(0), 0, 100);
+            riskLevel = classifyRisk(riskScore);
             methodology = aiPred.path("methodology").asText("deterministic_forecast_v1");
             aiPred.path("factors").forEach(f -> factors.add(f.asText()));
             aiPred.path("recommendations").forEach(r -> recommendations.add(r.asText()));
@@ -257,31 +231,26 @@ public class AnalyticsService {
             riskScore = computeDeterministicRiskScore(summary.overallPercentage(), threshold, recentAbsences, consecutiveAbsences);
             riskLevel = classifyRisk(riskScore);
             methodology = "deterministic_rule_forecast_v1";
-            buildExplainableFactors(summary.overallPercentage(), threshold, recentAbsences, consecutiveAbsences, remainingLectures, factors, recommendations);
+            var recovery = calculator.calculate(summary.totalLectures(), summary.weightedAttended(), threshold, remainingLectures);
+            buildExplainableFactors(summary.overallPercentage(), threshold, recentAbsences, consecutiveAbsences,
+                    recovery, factors, recommendations);
         }
 
-        final long recentAbsCount = recentAbsences;
-        final int consecAbsCount = consecutiveAbsences;
         List<SubjectRiskDto> subjectRisks = summary.subjects().stream().map(sub -> {
-            double subProj = Math.max(0.0, round2(sub.percentage() - (recentAbsCount > 0 ? 2.0 : 0.0)));
-            int subScore = computeDeterministicRiskScore(sub.percentage(), threshold, recentAbsCount, consecAbsCount);
+            long subjectAbsences = history.stream()
+                    .filter(record -> record.subjectId().equals(sub.subjectId()))
+                    .filter(record -> !record.sessionDate().isBefore(fourteenDaysAgo) && record.status() == AttendanceStatus.ABSENT)
+                    .count();
+            double subProj = Math.max(0.0, round2(sub.percentage() - (subjectAbsences > 0 ? 2.0 : 0.0)));
+            int subScore = sub.totalLectures() == 0 ? 0
+                    : computeDeterministicRiskScore(sub.percentage(), threshold, subjectAbsences, 0);
             return new SubjectRiskDto(sub.subjectId(), sub.subjectCode(), sub.subjectName(),
                     sub.percentage(), subProj, classifyRisk(subScore));
         }).toList();
 
-        try {
-            AttendancePrediction saved = new AttendancePrediction();
-            saved.setInstitution(student.getInstitution());
-            saved.setStudent(student);
-            saved.setCurrentPercentage(BigDecimal.valueOf(summary.overallPercentage()));
-            saved.setProjectedPercentage(BigDecimal.valueOf(projectedPct));
-            saved.setRiskLevel(riskLevel);
-            saved.setRiskScore(riskScore);
-            saved.setMethodology(methodology);
-            saved.setFactorsJson(objectMapper.writeValueAsString(factors));
-            saved.setRecommendationsJson(objectMapper.writeValueAsString(recommendations));
-            predictionRepository.save(saved);
-        } catch (Exception ignored) {
+        if (individualForecast && summary.totalLectures() > 0 && principal.getRole() != Role.TEACHER) {
+            savePrediction(student, summary.overallPercentage(), projectedPct, riskLevel, riskScore,
+                    methodology, factors, recommendations);
         }
 
         return new PredictionResultDto(
@@ -299,28 +268,55 @@ public class AnalyticsService {
         );
     }
 
-    @Transactional
+    @Transactional(readOnly = true)
     public List<PredictionResultDto> getAuthorizedAtRiskStudents() {
         var principal = SecurityUtils.currentUser();
         List<Student> candidates;
         if (principal.getRole() == Role.TEACHER) {
             Teacher teacher = teacherRepository.findByUserId(principal.getId())
                     .orElseThrow(() -> new ResourceNotFoundException("Teacher profile not found"));
-            Set<Long> sectionIds = teacherAssignmentRepository.findByTeacherId(teacher.getId())
-                    .stream().map(a -> a.getClassSection().getId()).collect(java.util.stream.Collectors.toSet());
-            Set<Student> unique = new LinkedHashSet<>();
-            for (Long secId : sectionIds) {
-                enrollmentRepository.findByClassSectionIdAndStatus(secId, "ACTIVE")
-                        .forEach(e -> unique.add(e.getStudent()));
-            }
-            candidates = new ArrayList<>(unique);
+            candidates = assignedStudents(teacher, attendanceService.institutionToday(principal.getInstitutionId()),
+                    principal.getInstitutionId());
         } else {
             candidates = studentRepository.findByInstitutionId(principal.getInstitutionId());
         }
 
         return candidates.stream()
-                .map(s -> predictForStudent(s.getId()))
+                .map(s -> predictForStudent(s.getId(), false))
                 .sorted(Comparator.comparingInt(PredictionResultDto::riskScore).reversed())
+                .toList();
+    }
+
+    private void savePrediction(Student student, double currentPct, double projectedPct,
+                                AttendancePrediction.RiskLevel riskLevel, int riskScore, String methodology,
+                                List<String> factors, List<String> recommendations) {
+        try {
+            AttendancePrediction saved = new AttendancePrediction();
+            saved.setInstitution(student.getInstitution());
+            saved.setStudent(student);
+            saved.setCurrentPercentage(BigDecimal.valueOf(currentPct));
+            saved.setProjectedPercentage(BigDecimal.valueOf(projectedPct));
+            saved.setRiskLevel(riskLevel);
+            saved.setRiskScore(riskScore);
+            saved.setMethodology(methodology.substring(0, Math.min(methodology.length(), 128)));
+            saved.setFactorsJson(objectMapper.writeValueAsString(factors));
+            saved.setRecommendationsJson(objectMapper.writeValueAsString(recommendations));
+            predictionRepository.save(saved);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException error) {
+            throw new IllegalStateException("Attendance forecast could not be serialized.", error);
+        }
+    }
+
+    private List<Student> assignedStudents(Teacher teacher, LocalDate date, Long institutionId) {
+        return teacherAssignmentRepository.findByTeacherId(teacher.getId()).stream()
+                .filter(assignment -> assignment.getInstitution().getId().equals(institutionId))
+                .filter(assignment -> assignment.isEffectiveOn(date))
+                .map(assignment -> assignment.getClassSection().getId())
+                .distinct()
+                .flatMap(sectionId -> enrollmentRepository.findByClassSectionIdAndStatus(sectionId, "ACTIVE").stream())
+                .filter(enrollment -> enrollment.getInstitution().getId().equals(institutionId) && enrollment.isEffectiveOn(date))
+                .map(enrollment -> enrollment.getStudent())
+                .distinct()
                 .toList();
     }
 
@@ -342,7 +338,7 @@ public class AnalyticsService {
     }
 
     private static void buildExplainableFactors(double currentPct, double threshold, long recentAbsences,
-                                                int consecutiveAbsences, int remainingLectures,
+                                                int consecutiveAbsences, CalculatorService.CalculatorResult recovery,
                                                 List<String> factors, List<String> recommendations) {
         if (currentPct < threshold) {
             factors.add("Current attendance (" + currentPct + "%) is below the institution minimum (" + threshold + "%).");
@@ -357,12 +353,10 @@ public class AnalyticsService {
         if (consecutiveAbsences >= 2) {
             factors.add(consecutiveAbsences + " consecutive recent absence(s) detected.");
         }
-        if (remainingLectures > 0 && currentPct < threshold) {
-            double target = threshold / 100.0;
-            int needed = target >= 1.0 ? remainingLectures : Math.max(0, (int) Math.ceil((target * 10 - (currentPct / 10.0)) / (1.0 - target)));
-            recommendations.add("Prioritize attending upcoming scheduled lectures (" + remainingLectures + " upcoming); use the Attendance Calculator for an exact recovery plan.");
-            if (needed > remainingLectures) {
-                recommendations.add("Consult your academic advisor to review recovery options or approved excuse eligibility.");
+        if (currentPct < threshold) {
+            recommendations.add(recovery.summaryMessage());
+            if (!recovery.achievable()) {
+                recommendations.add("Consult your academic advisor to review recovery options.");
             }
         } else {
             recommendations.add("Maintain consistent attendance across all enrolled subjects.");

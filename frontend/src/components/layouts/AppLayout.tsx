@@ -15,6 +15,9 @@ import {
   Bell,
   ShieldCheck,
   Users,
+  BookOpen,
+  ClipboardList,
+  Mail,
   Settings,
   LogOut,
   Menu,
@@ -22,6 +25,7 @@ import {
   Search,
   Sun,
   Moon,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   WifiOff,
@@ -37,27 +41,90 @@ interface NavItem {
   to: string;
   icon: React.ReactNode;
   roles: Role[];
+  group?: string;
 }
 
-const NAV_ITEMS: NavItem[] = [
-  { label: 'Overview', to: '/admin', icon: <LayoutDashboard className="h-4 w-4" />, roles: ['ADMIN'] },
-  { label: 'Overview', to: '/teacher', icon: <LayoutDashboard className="h-4 w-4" />, roles: ['TEACHER'] },
-  { label: 'Overview', to: '/student', icon: <LayoutDashboard className="h-4 w-4" />, roles: ['STUDENT'] },
-  { label: 'Overview', to: '/parent', icon: <LayoutDashboard className="h-4 w-4" />, roles: ['PARENT'] },
-
-  { label: 'Timetable & Sessions', to: '/timetable', icon: <CalendarDays className="h-4 w-4" />, roles: ['ADMIN', 'TEACHER', 'STUDENT'] },
-  { label: 'Take Attendance', to: '/teacher/attendance', icon: <CheckSquare className="h-4 w-4" />, roles: ['TEACHER', 'ADMIN'] },
-  { label: 'Check-In (Face / QR)', to: '/student/checkin', icon: <QrCode className="h-4 w-4" />, roles: ['STUDENT'] },
-  { label: 'Biometrics & Privacy', to: '/student/biometrics', icon: <Camera className="h-4 w-4" />, roles: ['STUDENT'] },
-  { label: 'Excuse Letters', to: '/excuses', icon: <FileText className="h-4 w-4" />, roles: ['ADMIN', 'TEACHER', 'STUDENT'] },
-  { label: 'Calculator', to: '/calculator', icon: <Calculator className="h-4 w-4" />, roles: ['STUDENT', 'TEACHER', 'ADMIN', 'PARENT'] },
-  { label: 'AI Assistant', to: '/assistant', icon: <Bot className="h-4 w-4" />, roles: ['STUDENT', 'TEACHER', 'ADMIN'] },
-  { label: 'Reports & Analytics', to: '/reports', icon: <BarChart3 className="h-4 w-4" />, roles: ['ADMIN', 'TEACHER', 'STUDENT', 'PARENT'] },
-  { label: 'Calendar & Alerts', to: '/alerts', icon: <Bell className="h-4 w-4" />, roles: ['ADMIN', 'TEACHER', 'STUDENT', 'PARENT'] },
-  { label: 'Campus & Users', to: '/admin/manage', icon: <Users className="h-4 w-4" />, roles: ['ADMIN'] },
-  { label: 'Audit & Settings', to: '/admin/settings', icon: <Settings className="h-4 w-4" />, roles: ['ADMIN'] },
-  { label: 'Account Security', to: '/security', icon: <ShieldCheck className="h-4 w-4" />, roles: ['ADMIN', 'TEACHER', 'STUDENT', 'PARENT'] },
+const academicItems = [
+  ['Academic Years', 'academic-years'],
+  ['Departments', 'departments'],
+  ['Programs & Courses', 'courses'],
+  ['Semesters', 'semesters'],
+  ['Subjects', 'subjects'],
+  ['Classrooms', 'classrooms'],
+  ['Class Sections', 'class-sections'],
 ];
+
+const NAV_ITEMS: NavItem[] = [
+  { label: 'Dashboard', to: '/admin', icon: <LayoutDashboard className="h-4 w-4" />, roles: ['ADMIN'], group: 'Overview' },
+  { label: 'Dashboard', to: '/teacher', icon: <LayoutDashboard className="h-4 w-4" />, roles: ['TEACHER'] },
+  { label: 'Dashboard', to: '/student', icon: <LayoutDashboard className="h-4 w-4" />, roles: ['STUDENT'] },
+  { label: 'Dashboard', to: '/parent', icon: <LayoutDashboard className="h-4 w-4" />, roles: ['PARENT'] },
+  ...academicItems.map(([label, key]): NavItem => ({
+    label, to: `/admin/academic/${key}`, icon: <BookOpen className="h-4 w-4" />, roles: ['ADMIN'], group: 'Academic management',
+  })),
+  ...[['Teachers', 'teachers'], ['Students', 'students'], ['Parents & Guardians', 'parents']].map(([label, key]): NavItem => ({
+    label, to: `/admin/${key}`, icon: <Users className="h-4 w-4" />, roles: ['ADMIN'], group: 'People',
+  })),
+  { label: 'Account Invitations', to: '/admin/invitations', icon: <Mail className="h-4 w-4" />, roles: ['ADMIN'], group: 'People' },
+  { label: 'Teacher Assignments', to: '/admin/academic/teacher-assignments', icon: <ClipboardList className="h-4 w-4" />, roles: ['ADMIN'], group: 'People' },
+  { label: 'Student Enrollments', to: '/admin/academic/student-enrollments', icon: <ClipboardList className="h-4 w-4" />, roles: ['ADMIN'], group: 'People' },
+  { label: 'Student Management', to: '/teacher/student-management', icon: <Users className="h-4 w-4" />, roles: ['TEACHER'] },
+  { label: 'Timetable & Sessions', to: '/timetable', icon: <CalendarDays className="h-4 w-4" />, roles: ['ADMIN', 'TEACHER', 'STUDENT'], group: 'Attendance' },
+  { label: 'Take Attendance', to: '/teacher/attendance', icon: <CheckSquare className="h-4 w-4" />, roles: ['TEACHER', 'ADMIN'], group: 'Attendance' },
+  { label: 'Check In', to: '/student/checkin', icon: <QrCode className="h-4 w-4" />, roles: ['STUDENT'] },
+  { label: 'Biometrics & Privacy', to: '/student/biometrics', icon: <Camera className="h-4 w-4" />, roles: ['STUDENT'] },
+  { label: 'Excuse Requests', to: '/excuses', icon: <FileText className="h-4 w-4" />, roles: ['ADMIN', 'TEACHER', 'STUDENT'], group: 'Attendance' },
+  { label: 'Reports & Analytics', to: '/reports', icon: <BarChart3 className="h-4 w-4" />, roles: ['ADMIN', 'TEACHER', 'STUDENT', 'PARENT'], group: 'Insights' },
+  { label: 'Calculator', to: '/calculator', icon: <Calculator className="h-4 w-4" />, roles: ['STUDENT', 'TEACHER', 'ADMIN', 'PARENT'], group: 'Insights' },
+  { label: 'Attendance Assistant', to: '/assistant', icon: <Bot className="h-4 w-4" />, roles: ['STUDENT', 'TEACHER', 'ADMIN'], group: 'Insights' },
+  { label: 'Calendar & Alerts', to: '/alerts', icon: <Bell className="h-4 w-4" />, roles: ['ADMIN', 'TEACHER', 'STUDENT', 'PARENT'], group: 'Communication' },
+  { label: 'Campus Setup', to: '/admin/setup', icon: <BookOpen className="h-4 w-4" />, roles: ['ADMIN'], group: 'System' },
+  { label: 'Institution Settings & Audit', to: '/admin/settings', icon: <Settings className="h-4 w-4" />, roles: ['ADMIN'], group: 'System' },
+  { label: 'Account Security', to: '/security', icon: <ShieldCheck className="h-4 w-4" />, roles: ['ADMIN', 'TEACHER', 'STUDENT', 'PARENT'], group: 'System' },
+];
+
+function WorkspaceNavigation({ items, grouped, compact, onSelect, className }: {
+  items: NavItem[]; grouped?: boolean; compact?: boolean; onSelect?: () => void; className: string;
+}) {
+  const { pathname } = useLocation();
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const groups = new Map<string, NavItem[]>();
+  for (const item of items) {
+    const group = grouped && !compact ? item.group || '' : '';
+    groups.set(group, [...(groups.get(group) ?? []), item]);
+  }
+  return (
+    <nav className={className} aria-label="Main navigation">
+      {[...groups].map(([group, links]) => {
+        const defaultCollapsed = group === 'System' || group === 'Communication' || group === 'Insights';
+        const expanded = !group || !(collapsed[group] ?? (defaultCollapsed && !links.some((item) => item.to === pathname)));
+        return (
+          <div key={group} className="space-y-0.5">
+            {group && (
+              <button type="button" aria-expanded={expanded} onClick={() => setCollapsed((previous) => ({ ...previous, [group]: expanded }))}
+                className="flex w-full items-center justify-between rounded-md px-3 py-1.5 text-left text-xs font-semibold text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800">
+                {group}
+                {expanded ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+              </button>
+            )}
+            {expanded && links.map((item) => (
+              <NavLink key={item.to} to={item.to} end onClick={onSelect} title={compact ? item.label : undefined}
+                aria-label={compact ? item.label : undefined}
+                className={({ isActive }) => `flex items-center gap-3 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors ${
+                  isActive
+                    ? 'bg-brand-50 text-brand-700 dark:bg-brand-900/30 dark:text-brand-300'
+                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100'
+                }`}>
+                <span className="shrink-0">{item.icon}</span>
+                {!compact && <span className="truncate">{item.label}</span>}
+              </NavLink>
+            ))}
+          </div>
+        );
+      })}
+    </nav>
+  );
+}
 
 export function AppLayout() {
   const { user, logoutMutation } = useAuth();
@@ -128,8 +195,7 @@ export function AppLayout() {
   });
 
   const breadcrumb = useMemo(() => {
-    const match = visibleNav.find((i) => location.pathname === i.to);
-    return match?.label || 'Workspace';
+    return visibleNav.find((item) => location.pathname === item.to);
   }, [visibleNav, location.pathname]);
 
   const handleLogout = async () => {
@@ -164,31 +230,15 @@ export function AppLayout() {
           </button>
         </div>
 
-        <nav className="flex-1 space-y-1 overflow-y-auto p-2.5" aria-label="Main navigation">
-          {visibleNav.map((item) => (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              end={['/admin', '/teacher', '/student', '/parent'].includes(item.to)}
-              className={({ isActive }) =>
-                `flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
-                  isActive
-                    ? 'bg-brand-50 text-brand-700 dark:bg-brand-900/30 dark:text-brand-300'
-                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100'
-                }`
-              }
-              title={sidebarCollapsed ? item.label : undefined}
-            >
-              {item.icon}
-              {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
-            </NavLink>
-          ))}
-        </nav>
+        <WorkspaceNavigation items={visibleNav} grouped={user?.role === 'ADMIN'} compact={sidebarCollapsed}
+          className="flex-1 space-y-2 overflow-y-auto p-2.5" />
 
         <div className="border-t border-slate-200 p-2.5 dark:border-slate-800">
           <button
             type="button"
             onClick={handleLogout}
+            aria-label="Sign Out"
+            title={sidebarCollapsed ? 'Sign Out' : undefined}
             className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium text-slate-600 hover:bg-red-50 hover:text-red-700 dark:text-slate-400 dark:hover:bg-red-950/40 dark:hover:text-red-400"
           >
             <LogOut className="h-4 w-4 shrink-0" />
@@ -215,26 +265,8 @@ export function AppLayout() {
                   <X className="h-5 w-5 text-slate-500" />
                 </button>
               </div>
-              <nav className="flex-1 space-y-1 overflow-y-auto p-3">
-                {visibleNav.map((item) => (
-                  <NavLink
-                    key={item.to}
-                    to={item.to}
-                    end={['/admin', '/teacher', '/student', '/parent'].includes(item.to)}
-                    onClick={() => setMobileOpen(false)}
-                    className={({ isActive }) =>
-                      `flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium ${
-                        isActive
-                          ? 'bg-brand-50 text-brand-700 dark:bg-brand-900/30 dark:text-brand-300'
-                          : 'text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800'
-                      }`
-                    }
-                  >
-                    {item.icon}
-                    <span>{item.label}</span>
-                  </NavLink>
-                ))}
-              </nav>
+              <WorkspaceNavigation items={visibleNav} grouped={user?.role === 'ADMIN'}
+                onSelect={() => setMobileOpen(false)} className="flex-1 space-y-2 overflow-y-auto p-3" />
               <div className="border-t border-slate-200 p-3 dark:border-slate-800">
                 <button
                   type="button"
@@ -265,7 +297,10 @@ export function AppLayout() {
             <div className="flex items-center gap-2 text-sm">
               <span className="hidden text-slate-400 sm:inline">{user?.institutionName}</span>
               <span className="hidden text-slate-300 dark:text-slate-700 sm:inline">/</span>
-              <span className="font-medium text-slate-900 dark:text-white">{breadcrumb}</span>
+              {user?.role === 'ADMIN' && breadcrumb?.group && breadcrumb.group !== 'Overview' && (
+                <span className="hidden text-slate-500 xl:inline">{breadcrumb.group} /</span>
+              )}
+              <span className="font-medium text-slate-900 dark:text-white">{breadcrumb?.label ?? 'Workspace'}</span>
             </div>
           </div>
 
@@ -347,11 +382,21 @@ export function AppLayout() {
               )}
             </div>
 
-            <div className="hidden items-center gap-2 border-l border-slate-200 pl-3 dark:border-slate-800 sm:flex">
-              <div className="text-right">
+            <div className="flex items-center gap-2 border-l border-slate-200 pl-3 dark:border-slate-800">
+              <div className="hidden text-right sm:block">
                 <p className="text-xs font-medium text-slate-900 dark:text-white">{user?.fullName}</p>
                 <p className="text-[11px] text-slate-500">{user?.role}</p>
               </div>
+              <button
+                type="button"
+                onClick={handleLogout}
+                aria-label="Sign Out"
+                title="Sign Out"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-700 dark:border-slate-700 dark:text-slate-300 dark:hover:border-red-900 dark:hover:bg-red-950/40 dark:hover:text-red-400"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                <span className="hidden md:inline">Sign Out</span>
+              </button>
             </div>
           </div>
         </header>

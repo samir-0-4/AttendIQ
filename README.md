@@ -2,7 +2,7 @@
 
 **Intelligent Attendance. Smarter Education.**
 
-AttendIQ is a production-oriented, multi-institution smart campus and attendance intelligence platform evolved from the legacy `RollWise` Servlet/JSP system. It unifies lecture-session attendance tracking, consent-gated computer vision verification, rotating dynamic QR check-ins, OCR-assisted excuse management, deterministic attendance forecasting, and role-based analytics inside a clean three-tier monorepo.
+AttendIQ is a production-ready, multi-institution smart campus and attendance intelligence platform evolved from the legacy `RollWise` Servlet/JSP project. It unifies lecture-session attendance tracking, dynamic signed QR check-ins, consent-gated computer vision verification, OCR-assisted excuse management, deterministic recovery calculations, explainable risk forecasting, and multi-tenant role-based analytics in one clean monorepo.
 
 ---
 
@@ -11,43 +11,55 @@ AttendIQ is a production-oriented, multi-institution smart campus and attendance
 ```text
 Admin / Teacher / Student / Parent
                  |
-        React TypeScript PWA (Vite / Nginx)
+        React TypeScript PWA (Vite / Vercel / Nginx)
                  |  REST (/api/v1) + STOMP WebSocket (/ws)
                  v
         Spring Boot 3.4 Backend (Java 21)
           /       |       \
          /        |        \
  PostgreSQL   FastAPI AI   Private Storage
- (Flyway)     (Uvicorn)    (Local / S3-ready)
+ (Flyway)     (Uvicorn)    (Local / S3 SigV4)
 ```
 
-- **Spring Boot (`backend/`)**: Authoritative system of record for authentication, RBAC, tenant isolation, timetables, attendance transactions, encrypted biometric templates, private attachments, notifications, and exports.
-- **FastAPI (`ai-service/`)**: Stateless inference service secured by `X-AI-Service-Token` for face detection/embeddings (OpenCV YuNet/SFace ONNX or OpenCV Haar/Descriptor fallback), challenge-response liveness & passive anti-spoof checks, Tesseract + PyMuPDF OCR, and deterministic attendance risk forecasting.
-- **React TypeScript PWA (`frontend/`)**: Responsive, light/dark-themed SaaS interface with `Cmd/Ctrl + K` command palette, route code-splitting, Recharts analytics, WebSocket/polling alerts, and PWA offline fallback + teacher draft queuing.
+- **Spring Boot (`backend/`):** Authoritative source for authentication, `HttpOnly` JWT + refresh token rotation, CSRF protection, institution multi-tenancy, timetables, attendance transactions, encrypted biometric templates, private attachments, notifications, and exports.
+- **FastAPI (`ai-service/`):** Stateless inference microservice authenticated via `X-AI-Service-Token` for OpenCV face detection/embeddings (YuNet/SFace ONNX or OpenCV descriptor fallback), challenge liveness & passive checks, Tesseract + PyMuPDF OCR, and deterministic risk forecasting.
+- **React TypeScript PWA (`frontend/`):** Responsive light/dark UI with `Cmd/Ctrl + K` command palette, Recharts visualizations, PWA offline fallback & teacher draft sync, and role-specific dashboards.
 
 ---
 
-## Key Features
+## Screenshots
 
-- **Role-Based Access & Security:** `ADMIN`, `TEACHER`, `STUDENT`, and `PARENT` roles with `HttpOnly` JWT + refresh token rotation (reuse detection), CSRF double-submit protection, account lockout, login/API rate limiting, optional TOTP MFA, and institution-scoped multi-tenancy.
-- **Smart Timetable & Attendance Engine 2.0:** Conflict-checked weekly timetables, holiday-aware session generation, `PRESENT`/`LATE`/`ABSENT`/`EXCUSED`/`NOT_MARKED` statuses, `PRESENT` protection against automated overwrites, idempotent submissions, Excel `.xlsx` import, and student correction workflows.
-- **Dynamic QR Attendance:** Teacher-generated short-lived HMAC-SHA256 signed rotating QR codes with expiration countdown, enrollment checks, and replay protection.
-- **Consent-Gated Face Recognition:** Explicit opt-in consent & biometric deletion, AES-256-GCM encrypted embeddings, multi-sample quality checks, challenge-response liveness (`BLINK`, `HEAD_LEFT`, `HEAD_RIGHT`), and teacher-confirmed classroom photo & live camera recognition (never auto-marking out-of-frame students absent).
-- **Intelligent Excuse Management:** Private attachment storage with magic-byte verification, Tesseract + PyMuPDF OCR extraction, duplicate-hash and date-inconsistency flags, and multi-stage teacher review (`PENDING`, `UNDER_REVIEW`, `APPROVED`, `REJECTED`, `ON_HOLD`, `CLARIFICATION_REQUIRED`).
-- **Attendance Calculator, Risk Radar & Assistant:** Exact deterministic recovery calculator, explainable semester risk forecasting, and a role-scoped read-only assistant (with optional Groq LLM enhancement).
-- **Reporting & Exports:** Paginated, filterable reports with CSV, Excel (`.xlsx`), and PDF exports protected against spreadsheet formula injection.
+### Landing & Mobile Responsive Experience
+![AttendIQ Desktop Landing](docs/screenshots/landing-desktop.png)
+![AttendIQ Mobile Responsive View](docs/screenshots/mobile-landing.png)
+
+### Guided Campus Setup, Dynamic QR Attendance & Student Portal
+![Campus Setup Wizard](docs/screenshots/setup-wizard.png)
+![Teacher Dynamic QR Attendance](docs/screenshots/teacher-qr.png)
+![Student Dashboard](docs/screenshots/student-dashboard.png)
+
+---
+
+## Key Capabilities
+
+- **Controlled Account Lifecycle:** Only `ADMIN` + new Institution registration is public (`/register`). Teachers, Students, and Parents are onboarded by administrators (or permitted teachers) via single-use email invitations or forced-change temporary passwords.
+- **Guided 9-Step Campus Onboarding & Full Academic CRUD:** Academic years, departments, programs/courses, semesters, subjects, classrooms, class sections, teacher assignments, student enrollments, and semester promotion are completely manageable from the UI.
+- **Attendance Engine 2.0:** `SCHEDULED` -> `OPEN` -> `CLOSED` / `CANCELLED` lecture sessions, manual roster marking, Excel `.xlsx` template download & validated workbook preview/import, rotating HMAC-SHA256 QR check-in with replay protection, consent-based face verification, and student correction workflows with `PRESENT` protection.
+- **Intelligent Excuses, Calculator, Risk Radar & Assistant:** Private attachment uploads with magic-byte checks, Tesseract/PyMuPDF OCR & advisory date/duplicate checks, deterministic target calculator, and role-scoped assistant (works offline/without external LLM keys; optional Groq integration).
+- **Reporting & Security Audit:** Filterable paginated attendance reports exported cleanly as CSV, Excel (`.xlsx`), and PDF with formula-injection protection, cross-tenant IDOR defenses, and production secret fail-fast validation.
 
 ---
 
 ## Project Structure
 
 ```text
-├── backend/       # Java 21 + Spring Boot 3.4 + Flyway + Spring Security
+├── backend/       # Java 21 + Spring Boot 3.4 + Flyway (V1-V4) + Spring Security
 ├── ai-service/    # Python 3.13 + FastAPI + OpenCV + Tesseract + PyMuPDF + Scikit-learn
-├── frontend/      # React + TypeScript + Vite + Tailwind + PWA
-├── docs/          # Architecture, API, Database, Security, Migration & Audit docs
-├── .github/       # CI workflows
+├── frontend/      # React + TypeScript + Vite + Tailwind + Playwright E2E + PWA
+├── docs/          # Architecture, API, Database, Security, E2E & Deployment Docs
+├── .github/       # GitHub Actions CI workflows
 ├── docker-compose.yml
+├── render.yaml
 └── .env.example
 ```
 
@@ -59,47 +71,41 @@ Admin / Teacher / Student / Parent
 
 ```bash
 cp .env.example .env
-docker compose up --build
+docker compose up --build -d
 ```
 
 - Frontend PWA: `http://localhost:3000`
-- Backend API & Swagger UI: `http://localhost:8080/swagger-ui.html`
+- Backend API & Swagger UI (`dev`): `http://localhost:8080/swagger-ui.html`
 - Mailpit Dev Email UI: `http://localhost:8025`
 
 ### Option 2: Run Services Locally
 
-See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for local setup without Docker and seeded `dev` profile demo credentials.
+See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for local non-Docker execution and `dev` / `demo` profile usage.
 
 ---
 
-## Testing Commands
+## Verification Commands
 
 ```bash
-# Backend unit & integration tests (JUnit 5 + Spring Boot Test + Flyway on H2)
+# Backend integration & unit tests (default H2 or real PostgreSQL)
 mvn -f backend/pom.xml test
 
 # AI service lint & unit tests
-cd ai-service && .venv/bin/ruff check app tests && .venv/bin/pytest -v
+ai-service/.venv/bin/ruff check ai-service/app ai-service/tests
+ai-service/.venv/bin/pytest ai-service/tests -v
 
 # Frontend lint, unit tests, and production PWA build
 npm --prefix frontend run lint && npm --prefix frontend test && npm --prefix frontend run build
+
+# Full Empty-DB Playwright E2E verification (requires running local stack)
+npx --prefix frontend playwright test --config=frontend/playwright.config.ts --reporter=list
 ```
 
 ---
 
 ## Documentation
 
-- [Architecture](docs/ARCHITECTURE.md)
-- [API Reference](docs/API.md)
-- [Database & Backups](docs/DATABASE.md)
-- [Security & Privacy](docs/SECURITY.md)
-- [Development Guide](docs/DEVELOPMENT.md)
-- [Deployment Guide](docs/DEPLOYMENT.md)
-- [Legacy Migration Guide](docs/MIGRATION.md)
-- [Final Production Audit](docs/FINAL_AUDIT.md)
-
----
-
-## License
-
-MIT License © 2026 Samir Alam. See [LICENSE](LICENSE).
+- [End-to-End Test Report](docs/E2E_TEST_REPORT.md) · [Final Production Audit](docs/FINAL_AUDIT.md)
+- [Deployment Guide](docs/DEPLOYMENT.md) · [Live Deployment Audit](docs/LIVE_DEPLOYMENT_AUDIT.md) · [Production Env Vars](docs/PRODUCTION_ENVIRONMENT.md)
+- [User Guides](docs/USER_GUIDE.md) · [Admin](docs/ADMIN_GUIDE.md) · [Teacher](docs/TEACHER_GUIDE.md) · [Student](docs/STUDENT_GUIDE.md) · [Parent](docs/PARENT_GUIDE.md)
+- [Architecture](docs/ARCHITECTURE.md) · [API Reference](docs/API.md) · [Database](docs/DATABASE.md) · [Security](docs/SECURITY.md) · [Migration](docs/MIGRATION.md)

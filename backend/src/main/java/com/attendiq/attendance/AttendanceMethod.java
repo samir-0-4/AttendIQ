@@ -8,5 +8,6 @@ public enum AttendanceMethod {
     FACE_REALTIME,
     QR,
     EXCUSE_APPROVED,
-    CORRECTION
+    CORRECTION,
+    SESSION_FINALIZATION
 }

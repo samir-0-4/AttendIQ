@@ -2,10 +2,10 @@ import React, { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { FileText, Upload, Download, AlertTriangle } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth';
-import { api, extractErrorMessage, unwrap } from '../../services/api';
+import { api, apiUrl, extractErrorMessage, unwrap } from '../../services/api';
 import { useAppStore } from '../../store/useAppStore';
 import { Button, Card, EmptyState, Input, PageHeader, Select, StatusBadge } from '../../components/ui/Primitives';
-import type { ExcuseRequest, PageResponse } from '../../types/api';
+import type { ExcuseRequest, LectureSession, PageResponse } from '../../types/api';
 
 export function ExcusesPage() {
   const { user } = useAuth();
@@ -13,6 +13,7 @@ export function ExcusesPage() {
   const qc = useQueryClient();
   const isStudent = user?.role === 'STUDENT';
 
+  const [lectureSessionId, setLectureSessionId] = useState('');
   const [startDate, setStartDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [endDate, setEndDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [category, setCategory] = useState<ExcuseRequest['category']>('MEDICAL');
@@ -36,11 +37,18 @@ export function ExcusesPage() {
     enabled: !!user,
   });
 
+  const sessionsQuery = useQuery({
+    queryKey: ['lecture-sessions', 'excuses-form'],
+    queryFn: async () => unwrap<LectureSession[]>(await api.get('/lecture-sessions')),
+    enabled: isStudent,
+  });
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSubmitting(true);
     try {
       const fd = new FormData();
+      if (lectureSessionId) fd.append('lectureSessionId', lectureSessionId);
       fd.append('startDate', startDate);
       fd.append('endDate', endDate);
       fd.append('category', category);
@@ -48,6 +56,7 @@ export function ExcusesPage() {
       if (file) fd.append('document', file);
       await api.post('/excuses', fd);
       addToast({ title: 'Excuse request submitted', description: 'OCR analysis attached for faculty review.', variant: 'success' });
+      setLectureSessionId('');
       setExplanation('');
       setFile(null);
       qc.invalidateQueries({ queryKey: ['excuses'] });
@@ -55,6 +64,18 @@ export function ExcusesPage() {
       addToast({ title: 'Submission failed', description: extractErrorMessage(err), variant: 'error' });
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleWithdraw = async (excuseId: number) => {
+    if (!window.confirm('Withdraw this excuse request?')) return;
+    try {
+      await api.post(`/excuses/${excuseId}/withdraw`);
+      addToast({ title: 'Excuse request withdrawn', variant: 'info' });
+      setSelected(null);
+      qc.invalidateQueries({ queryKey: ['excuses'] });
+    } catch (err) {
+      addToast({ title: 'Withdraw failed', description: extractErrorMessage(err), variant: 'error' });
     }
   };
 
@@ -98,9 +119,15 @@ export function ExcusesPage() {
         <Card className="mb-6 p-5">
           <h2 className="mb-4 text-sm font-semibold">Submit Absence Excuse Request</h2>
           <form onSubmit={handleSubmit} className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <Select label="Affected Lecture (Optional)" value={lectureSessionId} onChange={(e) => setLectureSessionId(e.target.value)}>
+              <option value="">Date Range Only</option>
+              {(sessionsQuery.data ?? []).filter((s) => s.status !== 'CANCELLED').map((s) => (
+                <option key={s.id} value={s.id}>{s.sessionDate} {s.startTime.slice(0, 5)} · {s.subjectCode}</option>
+              ))}
+            </Select>
             <Input label="Start Date" type="date" required value={startDate} onChange={(e) => setStartDate(e.target.value)} />
             <Input label="End Date" type="date" required value={endDate} onChange={(e) => setEndDate(e.target.value)} />
-            <Select label="Category" value={category} onChange={(e) => setCategory(e.target.value as any)}>
+            <Select label="Category" value={category} onChange={(e) => setCategory(e.target.value as ExcuseRequest['category'])}>
               <option value="MEDICAL">Medical</option>
               <option value="FAMILY">Family</option>
               <option value="PERSONAL">Personal</option>
@@ -224,7 +251,7 @@ export function ExcusesPage() {
               {selected.ocr && (
                 <div className="rounded-lg border border-slate-200 bg-slate-50 p-3.5 dark:border-slate-800 dark:bg-slate-950">
                   <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-                    OCR &amp; Heuristic Analysis (Decision Support Only)
+                    OCR &amp; Heuristic Analysis (Advisory Only — Does Not Verify Authenticity)
                   </p>
                   <p className="mt-1 text-xs"><strong>Suggested Category:</strong> {selected.ocr.suggestedCategory}</p>
                   <p className="mt-1 text-xs"><strong>Extracted Dates:</strong> {selected.ocr.extractedDates || 'None'}</p>
@@ -237,13 +264,21 @@ export function ExcusesPage() {
 
               {selected.attachmentId && (
                 <a
-                  href={`/api/v1/attachments/${selected.attachmentId}/download`}
+                  href={apiUrl(`/attachments/${selected.attachmentId}/download`)}
                   target="_blank"
                   rel="noreferrer"
                   className="inline-flex items-center gap-1.5 text-xs font-medium text-brand-600 hover:underline"
                 >
                   <Download className="h-3.5 w-3.5" /> Download Original Attachment ({selected.attachmentName})
                 </a>
+              )}
+
+              {isStudent && (selected.status === 'PENDING' || selected.status === 'CLARIFICATION_REQUIRED' || selected.status === 'ON_HOLD') && (
+                <div className="flex flex-wrap gap-2 border-t border-slate-200 pt-3 dark:border-slate-800">
+                  <Button size="sm" variant="outline" onClick={() => handleWithdraw(selected.id)}>
+                    Withdraw Request
+                  </Button>
+                </div>
               )}
 
               {isStudent && selected.status === 'CLARIFICATION_REQUIRED' && (

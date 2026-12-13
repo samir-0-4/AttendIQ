@@ -9,6 +9,9 @@ import java.time.LocalDate;
 @Table(name = "academic_years")
 public class AcademicYear {
 
+    @Column(nullable = false)
+    private boolean archived = false;
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
@@ -49,4 +52,6 @@ public class AcademicYear {
     public void setEndDate(LocalDate endDate) { this.endDate = endDate; }
     public boolean isCurrent() { return current; }
     public void setCurrent(boolean current) { this.current = current; }
+    public boolean isArchived() { return archived; }
+    public void setArchived(boolean archived) { this.archived = archived; }
 }

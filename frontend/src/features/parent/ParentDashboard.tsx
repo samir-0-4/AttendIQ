@@ -21,7 +21,8 @@ export function ParentDashboard() {
   });
 
   const [selectedStudentId, setSelectedStudentId] = useState<number | null>(null);
-  const activeStudentId = selectedStudentId ?? linksQuery.data?.[0]?.studentId ?? null;
+  const activeStudentId = linksQuery.data?.find((student) => student.studentId === selectedStudentId)?.studentId
+    ?? linksQuery.data?.[0]?.studentId ?? null;
 
   const summaryQuery = useQuery({
     queryKey: ['parent', 'summary', activeStudentId],
@@ -90,9 +91,9 @@ export function ParentDashboard() {
           icon={<Users className="h-4 w-4" />}
         />
         <StatMetric
-          label="Lectures Attended"
-          value={summary ? summary.presentCount + summary.lateCount + summary.excusedCount : 0}
-          subtext={summary ? `Out of ${summary.totalLectures} conducted` : undefined}
+          label="Attendance credit"
+          value={summary?.weightedAttended ?? '—'}
+          subtext={summary ? `Over ${summary.totalLectures} finalized lectures` : undefined}
         />
         <StatMetric
           label="Risk Standing"

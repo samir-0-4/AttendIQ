@@ -7,4 +7,5 @@ import java.util.Optional;
 public interface ClassroomRepository extends JpaRepository<Classroom, Long> {
     List<Classroom> findByInstitutionIdOrderByRoomCodeAsc(Long institutionId);
     Optional<Classroom> findByIdAndInstitutionId(Long id, Long institutionId);
+    boolean existsByInstitutionIdAndArchivedFalse(Long institutionId);
 }

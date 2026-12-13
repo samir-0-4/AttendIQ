@@ -33,10 +33,11 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.time.ZoneOffset;
 import java.util.List;
 
 @Component
-@Profile("dev")
+@Profile({"dev", "demo"})
 public class DevDataSeeder implements CommandLineRunner {
 
     private static final Logger log = LoggerFactory.getLogger(DevDataSeeder.class);
@@ -120,8 +121,10 @@ public class DevDataSeeder implements CommandLineRunner {
         Institution inst = new Institution();
         inst.setCode("ATQ-UNI");
         inst.setName("AttendIQ Institute of Technology");
-        inst.setTimezone("UTC");
+        var zone = ZoneOffset.ofHours(12 - Instant.now().atOffset(ZoneOffset.UTC).getHour());
+        inst.setTimezone(zone.getId());
         inst.setDomain("attendiq.edu");
+        inst.setCampusSetupCompletedAt(Instant.now());
         inst = institutionRepository.save(inst);
 
         InstitutionSettings settings = new InstitutionSettings();
@@ -163,15 +166,19 @@ public class DevDataSeeder implements CommandLineRunner {
         btech.setCode("BTECH-CS");
         btech.setName("B.Tech Computer Science");
         btech.setCredits(new BigDecimal("4.0"));
+        btech.setDurationMonths(48);
+        btech.setSemesterCount(8);
         btech = courseRepository.save(btech);
+        sem.setCourse(btech);
 
-        Subject sAlgo = createSubject(inst, cse, btech, "CS301", "Data Structures & Algorithms");
-        Subject sDbms = createSubject(inst, cse, btech, "CS302", "Database Management Systems");
-        Subject sAi = createSubject(inst, cse, btech, "CS303", "Machine Learning Foundations");
+        Subject sAlgo = createSubject(inst, cse, btech, sem, "CS301", "Data Structures & Algorithms");
+        Subject sDbms = createSubject(inst, cse, btech, sem, "CS302", "Database Management Systems");
+        Subject sAi = createSubject(inst, cse, btech, sem, "CS303", "Machine Learning Foundations");
 
         ClassSection secA = new ClassSection();
         secA.setInstitution(inst);
         secA.setDepartment(cse);
+        secA.setCourse(btech);
         secA.setSemester(sem);
         secA.setName("CSE-3A");
         secA.setYearOfStudy(3);
@@ -223,10 +230,13 @@ public class DevDataSeeder implements CommandLineRunner {
         assignTeacher(inst, teacher, sDbms, secA, sem);
         assignTeacher(inst, teacher, sAi, secA, sem);
 
-        LocalDate today = LocalDate.now();
+        LocalDate today = LocalDate.now(zone);
         int todayDow = today.getDayOfWeek().getValue();
-        Timetable slot1 = createSlot(inst, sem, secA, sAlgo, teacher, room101, todayDow, LocalTime.of(9, 0), LocalTime.of(10, 0), today.minusDays(21), today.plusDays(60));
-        Timetable slot2 = createSlot(inst, sem, secA, sDbms, teacher, room101, todayDow, LocalTime.of(11, 0), LocalTime.of(12, 0), today.minusDays(21), today.plusDays(60));
+        LocalTime demoStart = LocalTime.now(zone).withSecond(0).withNano(0);
+        Timetable slot1 = createSlot(inst, sem, secA, sAlgo, teacher, room101, todayDow,
+                demoStart, demoStart.plusHours(1), today.minusDays(21), today.plusDays(60));
+        Timetable slot2 = createSlot(inst, sem, secA, sDbms, teacher, room101, todayDow,
+                demoStart.plusHours(2), demoStart.plusHours(3), today.minusDays(21), today.plusDays(60));
 
         // Seed past 14 days of sessions & attendance
         for (int d = 14; d >= 1; d--) {
@@ -251,9 +261,9 @@ public class DevDataSeeder implements CommandLineRunner {
         }
 
         // Seed an OPEN session today for live QR / Face / Manual demos
-        createSession(inst, slot1, secA, sAlgo, teacher, room101, today, LocalTime.of(9, 0), LocalTime.of(10, 0),
+        createSession(inst, slot1, secA, sAlgo, teacher, room101, today, slot1.getStartTime(), slot1.getEndTime(),
                 LectureSession.SessionStatus.OPEN);
-        createSession(inst, slot2, secA, sDbms, teacher, room101, today, LocalTime.of(11, 0), LocalTime.of(12, 0),
+        createSession(inst, slot2, secA, sDbms, teacher, room101, today, slot2.getStartTime(), slot2.getEndTime(),
                 LectureSession.SessionStatus.SCHEDULED);
 
         Holiday holiday = new Holiday();
@@ -277,11 +287,12 @@ public class DevDataSeeder implements CommandLineRunner {
         log.info("Seeded AttendIQ development institution ATQ-UNI with demo accounts (admin/teacher/student/parent @attendiq.dev)");
     }
 
-    private Subject createSubject(Institution inst, Department dept, Course course, String code, String name) {
+    private Subject createSubject(Institution inst, Department dept, Course course, Semester semester, String code, String name) {
         Subject s = new Subject();
         s.setInstitution(inst);
         s.setDepartment(dept);
         s.setCourse(course);
+        s.setSemester(semester);
         s.setCode(code);
         s.setName(name);
         return subjectRepository.save(s);
@@ -350,6 +361,7 @@ public class DevDataSeeder implements CommandLineRunner {
         LectureSession ls = new LectureSession();
         ls.setInstitution(inst);
         ls.setTimetable(tt);
+        ls.setGeneratedForDate(date);
         ls.setClassSection(sec);
         ls.setSubject(subj);
         ls.setTeacher(t);

@@ -1,6 +1,5 @@
 package com.attendiq.security;
 
-import io.jsonwebtoken.Claims;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.Cookie;
@@ -8,17 +7,20 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.web.authentication.WebAuthenticationDetailsSource;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
+import java.util.Set;
 
 @Component
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
     public static final String ACCESS_COOKIE_NAME = "attendiq_access";
+    private static final Set<String> PASSWORD_CHANGE_ROUTES = Set.of(
+            "/api/v1/auth/me", "/api/v1/auth/csrf", "/api/v1/auth/change-password",
+            "/api/v1/auth/login", "/api/v1/auth/refresh", "/api/v1/auth/logout", "/api/v1/auth/logout-all");
 
     private final JwtService jwtService;
     private final CustomUserDetailsService userDetailsService;
@@ -34,20 +36,22 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         try {
             String token = resolveToken(request);
             if (token != null && SecurityContextHolder.getContext().getAuthentication() == null) {
-                Claims claims = jwtService.parseClaims(token);
-                String email = claims.get("email", String.class);
-                if (email != null) {
-                    UserDetails userDetails = userDetailsService.loadUserByUsername(email);
-                    if (userDetails.isEnabled() && userDetails.isAccountNonLocked()) {
-                        UsernamePasswordAuthenticationToken authentication = new UsernamePasswordAuthenticationToken(
-                                userDetails, null, userDetails.getAuthorities());
-                        authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
-                        SecurityContextHolder.getContext().setAuthentication(authentication);
-                    }
-                }
+                UserPrincipal principal = userDetailsService.loadSessionUser(jwtService.parseClaims(token));
+                UsernamePasswordAuthenticationToken authentication = new UsernamePasswordAuthenticationToken(
+                        principal, null, principal.getAuthorities());
+                authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
+                SecurityContextHolder.getContext().setAuthentication(authentication);
             }
         } catch (Exception ignored) {
             // Invalid or expired token: leave SecurityContext unauthenticated
+        }
+        if (SecurityContextHolder.getContext().getAuthentication() != null
+                && SecurityContextHolder.getContext().getAuthentication().getPrincipal() instanceof UserPrincipal principal
+                && principal.isMustChangePassword() && !PASSWORD_CHANGE_ROUTES.contains(request.getRequestURI())) {
+            response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+            response.setContentType("application/json");
+            response.getWriter().write("{\"success\":false,\"message\":\"Change your temporary password to continue.\"}");
+            return;
         }
         filterChain.doFilter(request, response);
     }

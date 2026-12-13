@@ -24,6 +24,10 @@ export function ProtectedRoute({
     return <Navigate to="/login" replace />;
   }
 
+  if (user.mustChangePassword) {
+    return <Navigate to="/change-temporary-password" replace />;
+  }
+
   if (allowedRoles && !allowedRoles.includes(user.role)) {
     return <Navigate to={defaultRouteForRole(user.role)} replace />;
   }

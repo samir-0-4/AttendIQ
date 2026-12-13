@@ -33,7 +33,7 @@ class CalculatorAndSecurityUnitTest {
         // 0 conducted lectures
         var zero = calculatorService.calculate(0, 0, 75.0, 15);
         assertTrue(zero.achievable());
-        assertEquals(100.0, zero.currentPercentage());
+        assertEquals(0.0, zero.currentPercentage());
 
         // 100% target after missing one class
         var hundred = calculatorService.calculate(10, 9, 100.0, 10);

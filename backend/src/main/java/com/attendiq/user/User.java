@@ -9,6 +9,8 @@ import java.time.Instant;
 @Table(name = "users")
 public class User {
 
+    public enum MembershipReviewStatus { REVIEW_REQUIRED, VERIFIED }
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
@@ -38,6 +40,25 @@ public class User {
 
     @Column(nullable = false)
     private boolean enabled = true;
+
+    @Column(name = "must_change_password", nullable = false)
+    private boolean mustChangePassword;
+
+    @Column(name = "invitation_pending", nullable = false)
+    private boolean invitationPending;
+
+    @Column(name = "password_access_ready", nullable = false)
+    private boolean passwordAccessReady = true;
+
+    @Column(nullable = false)
+    private boolean archived;
+
+    @Column(name = "session_version", nullable = false)
+    private long sessionVersion;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "membership_review_status", nullable = false, length = 32)
+    private MembershipReviewStatus membershipReviewStatus = MembershipReviewStatus.VERIFIED;
 
     @Column(name = "failed_login_attempts", nullable = false)
     private int failedLoginAttempts = 0;
@@ -80,6 +101,18 @@ public class User {
     public void setEmailVerified(boolean emailVerified) { this.emailVerified = emailVerified; }
     public boolean isEnabled() { return enabled; }
     public void setEnabled(boolean enabled) { this.enabled = enabled; }
+    public boolean isMustChangePassword() { return mustChangePassword; }
+    public void setMustChangePassword(boolean mustChangePassword) { this.mustChangePassword = mustChangePassword; }
+    public boolean isInvitationPending() { return invitationPending; }
+    public void setInvitationPending(boolean invitationPending) { this.invitationPending = invitationPending; }
+    public boolean isPasswordAccessReady() { return passwordAccessReady; }
+    public void setPasswordAccessReady(boolean passwordAccessReady) { this.passwordAccessReady = passwordAccessReady; }
+    public boolean isArchived() { return archived; }
+    public void setArchived(boolean archived) { this.archived = archived; }
+    public long getSessionVersion() { return sessionVersion; }
+    public void invalidateSessions() { this.sessionVersion++; }
+    public MembershipReviewStatus getMembershipReviewStatus() { return membershipReviewStatus; }
+    public void setMembershipReviewStatus(MembershipReviewStatus status) { this.membershipReviewStatus = status; }
     public int getFailedLoginAttempts() { return failedLoginAttempts; }
     public void setFailedLoginAttempts(int failedLoginAttempts) { this.failedLoginAttempts = failedLoginAttempts; }
     public Instant getLockedUntil() { return lockedUntil; }

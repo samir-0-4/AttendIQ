@@ -6,6 +6,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 
+import java.time.Instant;
 import java.util.Optional;
 
 public interface NotificationRepository extends JpaRepository<Notification, Long> {
@@ -15,6 +16,6 @@ public interface NotificationRepository extends JpaRepository<Notification, Long
     boolean existsByUserIdAndDedupKey(Long userId, String dedupKey);
 
     @Modifying
-    @Query("UPDATE Notification n SET n.read = true, n.readAt = CURRENT_TIMESTAMP WHERE n.user.id = :userId AND n.read = false")
-    void markAllAsRead(Long userId);
+    @Query("UPDATE Notification n SET n.read = true, n.readAt = :readAt WHERE n.user.id = :userId AND n.read = false")
+    void markAllAsRead(Long userId, Instant readAt);
 }

@@ -8,6 +8,12 @@ import java.time.Instant;
 @Table(name = "classrooms")
 public class Classroom {
 
+    @Column(nullable = false)
+    private boolean archived = false;
+
+    @Column(name = "floor", length = 40)
+    private String floor;
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
@@ -43,4 +49,8 @@ public class Classroom {
     public void setBuilding(String building) { this.building = building; }
     public int getCapacity() { return capacity; }
     public void setCapacity(int capacity) { this.capacity = capacity; }
+    public boolean isArchived() { return archived; }
+    public void setArchived(boolean archived) { this.archived = archived; }
+    public String getFloor() { return floor; }
+    public void setFloor(String floor) { this.floor = floor; }
 }

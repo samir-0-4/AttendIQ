@@ -56,7 +56,8 @@ public class AssistantService {
 
     public AssistantReply ask(String rawQuestion) {
         var principal = SecurityUtils.currentUser();
-        rateLimitService.checkLimit("assistant:" + principal.getId(), 20, 60);
+        int limit = properties.isDemoMode() ? 8 : 20;
+        rateLimitService.checkLimit("assistant:" + principal.getId(), limit, 60);
 
         String question = sanitizePrompt(rawQuestion);
         String qLower = question.toLowerCase();
@@ -74,11 +75,12 @@ public class AssistantService {
                     toolsUsed.add("get_attendance_summary");
                     toolsUsed.add("get_subject_attendance");
                     verifiedFacts.append(String.format(
-                            "Overall attendance: %.2f%% (%d attended out of %d conducted lectures; required: %.0f%%).\n",
+                            "Overall attendance: %.2f%% (%.2f weighted attended out of %d conducted lectures; required: %.0f%%; %d remaining scheduled lectures).\n",
                             summary.overallPercentage(),
-                            summary.presentCount() + summary.lateCount() + summary.excusedCount(),
+                            summary.weightedAttended(),
                             summary.totalLectures(),
-                            summary.requiredPercentage()));
+                            summary.requiredPercentage(),
+                            Math.max(0, summary.remainingLectures())));
 
                     if (!summary.subjects().isEmpty()) {
                         var lowest = summary.subjects().stream()
@@ -86,9 +88,9 @@ public class AssistantService {
                                 .orElse(null);
                         verifiedFacts.append("Subject-wise attendance:\n");
                         for (var sub : summary.subjects()) {
-                            verifiedFacts.append(String.format("- %s (%s): %.2f%% (%d/%d)%n",
+                            verifiedFacts.append(String.format("- %s (%s): %.2f%% (%.2f/%d, %d remaining)%n",
                                     sub.subjectName(), sub.subjectCode(), sub.percentage(),
-                                    sub.presentCount() + sub.lateCount() + sub.excusedCount(), sub.totalLectures()));
+                                    sub.weightedAttended(), sub.totalLectures(), Math.max(0, sub.remainingLectures())));
                         }
                         if (lowest != null) {
                             verifiedFacts.append(String.format("Lowest subject: %s (%s) at %.2f%%.\n",
@@ -96,14 +98,16 @@ public class AssistantService {
                         }
                     }
 
-                    int attended = summary.presentCount() + summary.lateCount() + summary.excusedCount();
-                    var calc = calculatorService.calculate(summary.totalLectures(), attended, summary.requiredPercentage(), 20);
+                    int remaining = Math.max(0, summary.remainingLectures());
+                    var calc = calculatorService.calculate(summary.totalLectures(), summary.weightedAttended(), summary.requiredPercentage(), remaining);
                     toolsUsed.add("calculate_required_classes");
-                    verifiedFacts.append("Recovery/margin calculation (assuming 20 remaining classes): ").append(calc.summaryMessage()).append('\n');
+                    verifiedFacts.append("Recovery/margin calculation (based on ").append(remaining).append(" remaining scheduled lectures): ")
+                            .append(calc.summaryMessage()).append('\n');
                 }
 
                 if (qLower.contains("class") || qLower.contains("tomorrow") || qLower.contains("timetable") || qLower.contains("schedule")) {
-                    var sessions = timetableService.listSessions(LocalDate.now(), LocalDate.now().plusDays(2));
+                    LocalDate today = attendanceService.institutionToday(principal.getInstitutionId());
+                    var sessions = timetableService.listSessions(today, today.plusDays(2));
                     toolsUsed.add("get_timetable");
                     if (sessions.isEmpty()) {
                         verifiedFacts.append("No scheduled lecture sessions found for today through the next 2 days.\n");
@@ -126,7 +130,7 @@ public class AssistantService {
                         for (var ex : excuses.stream().limit(5).toList()) {
                             verifiedFacts.append(String.format("- #%d (%s to %s, %s): Status=%s%s\n",
                                     ex.id(), ex.startDate(), ex.endDate(), ex.category(), ex.status(),
-                                    ex.teacherComment() != null ? ", Comment: " + ex.teacherComment() : ""));
+                                    ex.reviewedAt() != null ? ", Reviewed" : ""));
                         }
                     }
                 }
@@ -144,7 +148,8 @@ public class AssistantService {
                 }
             }
             if (qLower.contains("class") || qLower.contains("tomorrow") || qLower.contains("timetable") || qLower.contains("schedule")) {
-                var sessions = timetableService.listSessions(LocalDate.now(), LocalDate.now().plusDays(2));
+                LocalDate today = attendanceService.institutionToday(principal.getInstitutionId());
+                var sessions = timetableService.listSessions(today, today.plusDays(2));
                 toolsUsed.add("get_timetable");
                 verifiedFacts.append("Upcoming sessions count: ").append(sessions.size()).append('\n');
                 for (var s : sessions.stream().limit(8).toList()) {
@@ -161,7 +166,7 @@ public class AssistantService {
         String finalAnswer = verifiedFacts.toString().trim();
         boolean llmEnhanced = false;
 
-        String groqKey = properties.getLlm().getGroqApiKey();
+        String groqKey = properties.isDemoMode() ? null : properties.getLlm().getGroqApiKey();
         if (groqKey != null && !groqKey.isBlank()) {
             String synthesized = callGroq(groqKey, question, finalAnswer);
             if (synthesized != null && !synthesized.isBlank()) {

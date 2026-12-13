@@ -46,6 +46,7 @@ public class LivenessChallenge {
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt = Instant.now();
 
+    public Instant getCreatedAt() { return createdAt; }
     public Long getId() { return id; }
     public Institution getInstitution() { return institution; }
     public void setInstitution(Institution institution) { this.institution = institution; }

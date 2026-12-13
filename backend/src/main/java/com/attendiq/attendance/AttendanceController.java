@@ -1,5 +1,6 @@
 package com.attendiq.attendance;
 
+import com.attendiq.attendance.AttendanceService.BulkMarkItem;
 import com.attendiq.common.ApiResponse;
 import com.attendiq.common.ResourceNotFoundException;
 import com.attendiq.security.SecurityUtils;
@@ -9,12 +10,15 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
-import java.util.Map;
 
 @RestController
 @RequestMapping("/api/v1/attendance")
@@ -24,34 +28,37 @@ public class AttendanceController {
     private final QrAttendanceService qrService;
     private final AttendanceCorrectionService correctionService;
     private final StudentRepository studentRepository;
+    private final AttendanceWorkbookService workbookService;
 
     public AttendanceController(AttendanceService attendanceService,
                                 QrAttendanceService qrService,
                                 AttendanceCorrectionService correctionService,
-                                StudentRepository studentRepository) {
+                                StudentRepository studentRepository, AttendanceWorkbookService workbookService) {
         this.attendanceService = attendanceService;
         this.qrService = qrService;
         this.correctionService = correctionService;
         this.studentRepository = studentRepository;
+        this.workbookService = workbookService;
     }
 
     public record MarkSingleRequest(
             @NotNull Long lectureSessionId,
             @NotNull Long studentId,
             @NotNull AttendanceStatus status,
-            String remarks,
+            @Size(max = 500) String remarks,
             boolean allowOverridePresent
     ) {}
 
     public record BulkMarkRequest(
             @NotNull Long lectureSessionId,
-            @NotEmpty List<AttendanceService.BulkMarkItem> items,
+            @NotEmpty @Size(max = 2000) List<@NotNull @Valid BulkMarkItem> items,
             boolean allowOverridePresent
     ) {}
 
-    public record RedeemQrRequest(@NotBlank String token) {}
-    public record SubmitCorrectionRequest(@NotNull Long lectureSessionId, @NotNull AttendanceStatus requestedStatus, @NotBlank String reason) {}
-    public record ReviewCorrectionRequest(boolean approve, String reviewComment) {}
+    public record RedeemQrRequest(@NotBlank @Size(max = 256) String token) {}
+    public record SubmitCorrectionRequest(@NotNull Long lectureSessionId, @NotNull AttendanceStatus requestedStatus,
+                                          @NotBlank @Size(max = 1000) String reason) {}
+    public record ReviewCorrectionRequest(boolean approve, @NotBlank @Size(max = 450) String reviewComment) {}
 
     @GetMapping("/session/{sessionId}")
     @PreAuthorize("hasAnyRole('ADMIN', 'TEACHER')")
@@ -79,33 +86,50 @@ public class AttendanceController {
 
     @PostMapping("/session/{sessionId}/import-excel")
     @PreAuthorize("hasAnyRole('ADMIN', 'TEACHER')")
-    public ApiResponse<Map<String, Object>> importExcel(
+    public ApiResponse<AttendanceWorkbookService.ImportResult> importExcel(
             @PathVariable Long sessionId,
             @RequestParam("file") MultipartFile file
-    ) throws Exception {
-        return ApiResponse.ok("Excel attendance processed", attendanceService.importExcel(sessionId, file));
+    ) {
+        return ApiResponse.ok("Excel attendance processed", workbookService.importWorkbook(sessionId, file));
+    }
+
+    @PostMapping("/session/{sessionId}/preview-excel")
+    @PreAuthorize("hasAnyRole('ADMIN', 'TEACHER')")
+    public ApiResponse<AttendanceWorkbookService.Preview> previewExcel(
+            @PathVariable Long sessionId, @RequestParam("file") MultipartFile file) {
+        return ApiResponse.ok(workbookService.preview(sessionId, file));
+    }
+
+    @GetMapping("/session/{sessionId}/excel-template")
+    @PreAuthorize("hasAnyRole('ADMIN', 'TEACHER')")
+    public ResponseEntity<byte[]> excelTemplate(@PathVariable Long sessionId) throws java.io.IOException {
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"attendance-" + sessionId + ".xlsx\"")
+                .contentType(MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
+                .body(workbookService.template(sessionId));
     }
 
     @GetMapping("/my/summary")
     @PreAuthorize("hasRole('STUDENT')")
-    public ApiResponse<AttendanceService.StudentAttendanceSummaryDto> mySummary() {
+    public ApiResponse<AttendanceService.StudentAttendanceSummaryDto> mySummary(@RequestParam(required = false) Long semesterId) {
         Student s = studentRepository.findByUserId(SecurityUtils.currentUser().getId())
                 .orElseThrow(() -> new ResourceNotFoundException("Student profile not found"));
-        return ApiResponse.ok(attendanceService.getStudentSummary(s.getId()));
+        return ApiResponse.ok(attendanceService.getStudentSummary(s.getId(), semesterId));
     }
 
     @GetMapping("/my/history")
     @PreAuthorize("hasRole('STUDENT')")
-    public ApiResponse<List<AttendanceService.AttendanceRecordDto>> myHistory() {
+    public ApiResponse<List<AttendanceService.AttendanceRecordDto>> myHistory(@RequestParam(required = false) Long semesterId) {
         Student s = studentRepository.findByUserId(SecurityUtils.currentUser().getId())
                 .orElseThrow(() -> new ResourceNotFoundException("Student profile not found"));
-        return ApiResponse.ok(attendanceService.getStudentHistory(s.getId()));
+        return ApiResponse.ok(attendanceService.getStudentHistory(s.getId(), semesterId));
     }
 
     @GetMapping("/student/{studentId}/summary")
     @PreAuthorize("hasAnyRole('ADMIN', 'TEACHER', 'STUDENT', 'PARENT')")
-    public ApiResponse<AttendanceService.StudentAttendanceSummaryDto> studentSummary(@PathVariable Long studentId) {
-        return ApiResponse.ok(attendanceService.getStudentSummary(studentId));
+    public ApiResponse<AttendanceService.StudentAttendanceSummaryDto> studentSummary(
+            @PathVariable Long studentId, @RequestParam(required = false) Long semesterId) {
+        return ApiResponse.ok(attendanceService.getStudentSummary(studentId, semesterId));
     }
 
     @GetMapping("/student/{studentId}/history")
@@ -129,6 +153,7 @@ public class AttendanceController {
 
     // Correction workflows
     @GetMapping("/corrections")
+    @PreAuthorize("hasAnyRole('ADMIN', 'TEACHER', 'STUDENT')")
     public ApiResponse<List<AttendanceCorrectionService.CorrectionDto>> listCorrections() {
         return ApiResponse.ok(correctionService.list());
     }

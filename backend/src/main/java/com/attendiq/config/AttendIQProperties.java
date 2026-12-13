@@ -7,6 +7,8 @@ public class AttendIQProperties {
 
     private String frontendUrl = "http://localhost:5173";
     private boolean cookieSecure = false;
+    private String cookieSameSite = "Lax";
+    private boolean demoMode = false;
     private Jwt jwt = new Jwt();
     private Biometric biometric = new Biometric();
     private AiService aiService = new AiService();
@@ -18,6 +20,10 @@ public class AttendIQProperties {
     public void setFrontendUrl(String frontendUrl) { this.frontendUrl = frontendUrl; }
     public boolean isCookieSecure() { return cookieSecure; }
     public void setCookieSecure(boolean cookieSecure) { this.cookieSecure = cookieSecure; }
+    public String getCookieSameSite() { return cookieSameSite; }
+    public void setCookieSameSite(String cookieSameSite) { this.cookieSameSite = cookieSameSite; }
+    public boolean isDemoMode() { return demoMode; }
+    public void setDemoMode(boolean demoMode) { this.demoMode = demoMode; }
     public Jwt getJwt() { return jwt; }
     public void setJwt(Jwt jwt) { this.jwt = jwt; }
     public Biometric getBiometric() { return biometric; }
@@ -80,20 +86,43 @@ public class AttendIQProperties {
     public static class Storage {
         private String type = "local";
         private String path = "./storage";
+        private String endpoint = "";
+        private String bucket = "";
+        private String region = "auto";
+        private String accessKey = "";
+        private String secretKey = "";
 
         public String getType() { return type; }
         public void setType(String type) { this.type = type; }
         public String getPath() { return path; }
         public void setPath(String path) { this.path = path; }
+        public String getEndpoint() { return endpoint; }
+        public void setEndpoint(String endpoint) { this.endpoint = endpoint; }
+        public String getBucket() { return bucket; }
+        public void setBucket(String bucket) { this.bucket = bucket; }
+        public String getRegion() { return region; }
+        public void setRegion(String region) { this.region = region; }
+        public String getAccessKey() { return accessKey; }
+        public void setAccessKey(String accessKey) { this.accessKey = accessKey; }
+        public String getSecretKey() { return secretKey; }
+        public void setSecretKey(String secretKey) { this.secretKey = secretKey; }
     }
 
     public static class Mail {
         private String from = "noreply@attendiq.local";
         private boolean enabled = false;
+        private int invitationTtlMinutes = 1440;
 
         public String getFrom() { return from; }
         public void setFrom(String from) { this.from = from; }
         public boolean isEnabled() { return enabled; }
         public void setEnabled(boolean enabled) { this.enabled = enabled; }
+        public int getInvitationTtlMinutes() { return invitationTtlMinutes; }
+        public void setInvitationTtlMinutes(int invitationTtlMinutes) {
+            if (invitationTtlMinutes < 15 || invitationTtlMinutes > 10080) {
+                throw new IllegalArgumentException("Invitation expiration must be between 15 minutes and 7 days");
+            }
+            this.invitationTtlMinutes = invitationTtlMinutes;
+        }
     }
 }

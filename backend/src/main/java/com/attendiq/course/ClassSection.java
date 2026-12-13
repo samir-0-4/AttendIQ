@@ -3,12 +3,24 @@ package com.attendiq.course;
 import com.attendiq.department.Department;
 import com.attendiq.department.Semester;
 import com.attendiq.institution.Institution;
+import com.attendiq.teacher.Teacher;
 import jakarta.persistence.*;
 import java.time.Instant;
 
 @Entity
 @Table(name = "class_sections")
 public class ClassSection {
+
+    @Column(nullable = false)
+    private boolean archived = false;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "course_id")
+    private Course course;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "class_teacher_id")
+    private Teacher classTeacher;
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -52,4 +64,10 @@ public class ClassSection {
     public void setName(String name) { this.name = name; }
     public int getYearOfStudy() { return yearOfStudy; }
     public void setYearOfStudy(int yearOfStudy) { this.yearOfStudy = yearOfStudy; }
+    public boolean isArchived() { return archived; }
+    public void setArchived(boolean archived) { this.archived = archived; }
+    public Course getCourse() { return course; }
+    public void setCourse(Course course) { this.course = course; }
+    public Teacher getClassTeacher() { return classTeacher; }
+    public void setClassTeacher(Teacher classTeacher) { this.classTeacher = classTeacher; }
 }

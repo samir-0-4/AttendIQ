@@ -1,55 +1,34 @@
-# AttendIQ — Final Production Readiness Audit
+# AttendIQ Final Production Readiness Audit
 
-**Date:** 2026-12-12  
+**Audit Date:** 2026-12-13  
 **Branch:** `v2-development`  
-**Legacy Snapshot Preserved On:** `master`
 
 ---
 
-## 1. Implemented & Migrated Capabilities
+## 1. Feature & Verification Status Matrix
 
-- **Backend (`backend/`):** Migrated from Java 8 Servlet/JSP to **Java 21 + Spring Boot 3.4.2** modular monolith with 38 JPA repositories, Flyway schema (`V1__init_schema.sql`), Spring Security, STOMP WebSocket, Apache POI, OpenPDF, ZXing, and Springdoc OpenAPI.
-- **Database Schema:** Normalized multi-institution PostgreSQL schema covering institutions, settings, departments, academic years, semesters, courses, subjects, class sections, classrooms, enrollments, teacher assignments, timetables, lecture sessions, attendance records, corrections, dynamic QR challenges/redemptions, biometric consents, encrypted face embeddings, liveness challenges, private attachments, excuse requests, OCR results, holidays, announcements, notifications, notification preferences, predictions, AI inference logs, and audit logs.
-- **AI Service (`ai-service/`):** Migrated from Flask to **Python 3.13 + FastAPI + Uvicorn** with `X-AI-Service-Token` authentication, OpenCV face detection/embedding (supporting YuNet/SFace ONNX weights or built-in OpenCV Haar/Descriptor fallback without requiring C++/cmake `dlib`), multi-frame replay & passive anti-spoof heuristics, PyMuPDF + Tesseract OCR document analysis, and deterministic attendance risk forecasting + Scikit-learn cross-validation evaluator.
-- **Frontend (`frontend/`):** Redesigned from scratch in **React 18 + TypeScript + Vite + Tailwind CSS + TanStack Query + React Hook Form + Zod + Recharts + Framer Motion + PWA** (`vite-plugin-pwa`), featuring a non-slop landing page, `Cmd/Ctrl+K` command palette, light/dark themes, and dedicated workspaces for `ADMIN`, `TEACHER`, `STUDENT`, and `PARENT`.
-
----
-
-## 2. Removed Legacy Components
-
-After verifying all replacement test suites and builds passed, the following legacy `RollWise` files were removed from `v2-development` (still preserved on `master`):
-- `src/` (legacy Servlets, DAOs, JSPs, Bootstrap CSS, hardcoded SMTP credentials in `util/SMSService.java`)
-- `python_services/` (legacy Flask app)
-- Root `pom.xml`, `.smarttomcat/`, `Admin.png`, `Student.png`, `Teacher.png`
-
----
-
-## 3. Executed Test & Build Results
-
-| Component | Command | Observed Result | Scope / Conditions |
-|---|---|---|---|
-| **Backend (Java 21 / Spring Boot)** | `mvn -f backend/pom.xml test -o` | **7 passed, 0 failed, 0 errors** (`BUILD SUCCESS`) | Runs against H2 in PostgreSQL mode with Flyway `V1__init_schema.sql`, Hibernate `ddl-auto: validate`, and `MockMvc`. Covers `CalculatorAndSecurityUnitTest` (2) and `AttendIQIntegrationTest` (5: RBAC/ownership/tenant isolation, PRESENT protection & idempotency, QR generation/redemption/replay, magic-byte upload validation & excuse approval, biometric consent gating). |
-| **Backend Package** | `mvn -f backend/pom.xml package -DskipTests -o` | **PASS** | Produced `backend/target/attendiq-backend-2.0.0.jar`. |
-| **AI Service (Python 3.13 / FastAPI)** | `PYTHONPATH=ai-service ai-service/.venv/bin/pytest ai-service/tests -v` & `ruff check` | **6 passed, 0 failed**; **Ruff: All checks passed** | Verified `/health`, `/status`, `X-AI-Service-Token` enforcement, invalid/low-res image rejection, static-frame replay detection, OCR document analysis, and prediction/ML cross-validation. |
-| **Frontend (React / TS / Vite)** | `npm --prefix frontend run lint && npm --prefix frontend test && npm --prefix frontend run build` | **ESLint: 0 errors; Vitest: 4 passed (4); Vite+PWA build: PASS (2.24s)** | Verified LandingPage, LoginPage validation, CalculatorPage recovery math, dark mode toggle, TypeScript compilation (`tsc -b`), bundle generation, and `dist/sw.js` + `dist/manifest.webmanifest`. |
-| **Secret & TODO Scan** | `grep -rn -E "(samir7005alam\|qhmo kemf\|mark47\|password123\|TODO\|FIXME)" backend/src ai-service/app frontend/src` | **`CLEAN_SCAN`** | Zero legacy hardcoded credentials or TODO placeholders found. |
+| Feature / Subsystem | Implementation | Automated Tests | Browser E2E (Empty PostgreSQL) | Production Cloud Status | Remaining Blockers / Notes |
+| --- | --- | --- | --- | --- | --- |
+| Public Registration Restriction (`ADMIN` + Institution only) | Complete | **PASSED** (`AccountOnboardingIntegrationTest`) | **PASSED** (`desktop-chrome`, `mobile-chrome`) | Ready (`APP_ENV=prod`) | None |
+| Admin-Controlled Teacher, Student & Parent Onboarding | Complete | **PASSED** (`AccountOnboardingIntegrationTest`) | **PASSED** (Temp PW + SMTP invite + Guardian verify) | Ready | None |
+| 9-Step Resumable Campus Setup Wizard & Academic CRUD | Complete | **PASSED** (`AcademicSetupIntegrationTest`, `academic.test.tsx`) | **PASSED** (Steps 1–9 -> `/admin`) | Ready | None |
+| Multi-Tenant Institution & Role Authorization Isolation | Complete | **PASSED** (`MultiTenantSecurityIntegrationTest`) | **PASSED** (Inst B zero bleed + Teacher `/admin/settings` block) | Ready | None |
+| Attendance Engine 2.0 (Session lifecycle, `PRESENT` guard, Excel `.xlsx`, Dynamic QR, Corrections) | Complete | **PASSED** (`AttendIQIntegrationTest`, `AttendanceCalculationUnitTest`) | **PASSED** (Open, Classroom Photo guard, Excel template/preview, QR check-in + replay reject, Close session, Reports CSV/XLSX/PDF) | Ready | None |
+| Centralized Calculations & Assistant / Parent / Reports Consistency | Complete | **PASSED** (`AttendanceCalculationUnitTest`, `MultiTenantSecurityIntegrationTest`) | **PASSED** (`100.0%` verified across Student, Reports, Assistant & Parent) | Ready | Groq LLM optional (`GROQ_API_KEY`); deterministic fallback verified |
+| Excuse Letter OCR, Withdrawal & Document Security | Complete | **PASSED** (`MultiTenantSecurityIntegrationTest`, `test_ai_service.py`) | **PASSED** (PNG OCR upload, advisory check, `WITHDRAWN`) | Ready (`STORAGE_TYPE=s3`) | Live S3/R2 bucket credentials needed for cloud persistence |
+| Consent-Gated Biometrics & FastAPI Computer Vision | Complete | **PASSED** (`test_ai_service.py`, SigV4/encryption tests) | **SIMULATED / API GUARD** (`GET /status` `REAL` OpenCV verified; empty biometric guard tested) | Ready | Live browser webcam (`getUserMedia`) requires HTTPS + physical camera hardware; optional ONNX YuNet/SFace weights via `download_models.py` |
+| Private S3-Compatible Object Storage & Demo Guard | Complete | **PASSED** (`StorageAndDemoModeTest` HTTP SigV4 PUT/GET/DELETE + demo lock) | N/A | Ready | External R2/S3 bucket credentials required for production container persistence |
+| Production Profile Hardening (`prod`) | Complete | **PASSED** (Verified JAR boot against PG 14.17) | **PASSED** (`/actuator/health` `200 UP`, `/swagger-ui.html` `404`) | Ready | Requires strong env secrets (`JWT_SECRET`, `BIOMETRIC_ENCRYPTION_KEY`, `AI_SERVICE_TOKEN`, `DB_*`) |
+| Docker Compose Stack | Complete | Config syntax verified (`docker compose config`) | Runtime not executed | Host blocked | Docker Desktop daemon not running on workstation |
+| GitHub, Neon PostgreSQL, Render, Vercel Deploy | Manifests & CI Ready | `git ls-remote` & `vercel whoami` OK | Not yet deployed remotely | External creds needed | Provision Neon DB + Render Blueprint + connect live backend URL to Vercel |
 
 ---
 
-## 4. Security Audit Summary
+## 2. Detailed Documentation Index
 
-- Removed all hardcoded database passwords, Gmail App Passwords, and default student/admin passwords present in `RollWise`.
-- Enforced `ProductionConfigValidator` fail-fast check for `JWT_SECRET`, `BIOMETRIC_ENCRYPTION_KEY`, and `AI_SERVICE_TOKEN` under `prod` profile.
-- Biometric embeddings are encrypted at rest with AES-256-GCM (`CryptoUtil`) and deleted immediately upon consent revocation.
-- Spreadsheet exports (`CSV` and `.xlsx`) neutralize formula-injection prefixes (`=`, `+`, `-`, `@`, `\t`, `\r`).
-
----
-
-## 5. Known Limitations & Items Not Runtime-Verified in This Environment
-
-1. **Docker Compose & Live PostgreSQL Server:** `docker ps` returned permission denied for `/var/run/docker.sock` inside the execution sandbox, and no local PostgreSQL daemon was running on `:5432`. Therefore, `docker compose up --build` and Testcontainers against live PostgreSQL were not executed here and should be run on the host or CI (`ci.yml`).
-2. **Playwright E2E Browser Execution:** `frontend/e2e/attendiq.spec.ts` and `frontend/playwright.config.ts` are authored, but Playwright browsers and a live multi-service stack were not launched in this sandboxed environment.
-3. **Optional External Artifacts / Credentials:**
-   - OpenCV Zoo ONNX models (`ai-service/scripts/download_models.py`) can be downloaded for deep YuNet/SFace embeddings; without them, `ai-service` runs its real OpenCV Haar + 128-d gradient/luminance descriptor pipeline (`opencv_haar_descriptor_v1`).
-   - `GROQ_API_KEY` is optional; without it, the AI Assistant serves deterministic verified responses.
-   - `SMTP_*` variables default to local Mailpit (`localhost:1025`).
+- [End-to-End Browser Test Report](E2E_TEST_REPORT.md)
+- [Live Deployment Audit](LIVE_DEPLOYMENT_AUDIT.md)
+- [Production Environment Variables](PRODUCTION_ENVIRONMENT.md)
+- [Deployment Guide](DEPLOYMENT.md)
+- [Architecture](ARCHITECTURE.md) · [Database & Backups](DATABASE.md) · [Security](SECURITY.md)
+- [Fix Progress](FIX_PROGRESS.md)

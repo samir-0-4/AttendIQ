@@ -1,12 +1,10 @@
 package com.attendiq.timetable;
 
 import com.attendiq.common.ApiResponse;
-import com.attendiq.common.ResourceNotFoundException;
-import com.attendiq.security.SecurityUtils;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 import org.springframework.security.access.prepost.PreAuthorize;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDate;
@@ -19,11 +17,8 @@ import java.util.Map;
 public class TimetableController {
 
     private final TimetableService timetableService;
-    private final TimetableRepository timetableRepository;
-
-    public TimetableController(TimetableService timetableService, TimetableRepository timetableRepository) {
+    public TimetableController(TimetableService timetableService) {
         this.timetableService = timetableService;
-        this.timetableRepository = timetableRepository;
     }
 
     public record CreateSlotRequest(
@@ -44,12 +39,12 @@ public class TimetableController {
     public record CreateSpecialSessionRequest(
             @NotNull Long classSectionId,
             @NotNull Long subjectId,
-            Long teacherId,
+            @NotNull Long teacherId,
             Long classroomId,
             @NotNull LocalDate sessionDate,
             @NotNull LocalTime startTime,
             @NotNull LocalTime endTime,
-            String topic
+            @Size(max = 255) String topic
     ) {}
 
     public record UpdateSessionStatusRequest(
@@ -57,10 +52,13 @@ public class TimetableController {
             LocalDate newDate,
             LocalTime newStartTime,
             LocalTime newEndTime,
-            String topic
+            @Size(max = 255) String topic,
+            boolean confirmUnmarked,
+            @Size(max = 300) String reason
     ) {}
 
     @GetMapping("/timetable")
+    @PreAuthorize("hasAnyRole('ADMIN', 'TEACHER', 'STUDENT')")
     public ApiResponse<List<TimetableService.TimetableSlotDto>> getTimetable() {
         return ApiResponse.ok(timetableService.getMyOrAllTimetable());
     }
@@ -76,32 +74,30 @@ public class TimetableController {
 
     @DeleteMapping("/timetable/{id}")
     @PreAuthorize("hasRole('ADMIN')")
-    @Transactional
     public ApiResponse<Void> deactivateSlot(@PathVariable Long id) {
-        Timetable t = timetableRepository.findByIdAndInstitutionId(id, SecurityUtils.currentInstitutionId())
-                .orElseThrow(() -> new ResourceNotFoundException("Timetable slot not found"));
-        t.setActive(false);
-        timetableRepository.save(t);
+        timetableService.deactivateSlot(id);
         return ApiResponse.ok("Timetable slot deactivated", null);
     }
 
     @GetMapping("/lecture-sessions")
+    @PreAuthorize("hasAnyRole('ADMIN', 'TEACHER', 'STUDENT')")
     public ApiResponse<List<TimetableService.LectureSessionDto>> listSessions(
             @RequestParam(required = false) LocalDate from,
-            @RequestParam(required = false) LocalDate to
+            @RequestParam(required = false) LocalDate to,
+            @RequestParam(defaultValue = "false") boolean upcoming
     ) {
-        return ApiResponse.ok(timetableService.listSessions(from, to));
+        return ApiResponse.ok(timetableService.listSessions(from, to, upcoming));
     }
 
     @PostMapping("/lecture-sessions/generate")
-    @PreAuthorize("hasAnyRole('ADMIN', 'TEACHER')")
+    @PreAuthorize("hasRole('ADMIN')")
     public ApiResponse<Map<String, Integer>> generateSessions(@Valid @RequestBody GenerateSessionsRequest req) {
         int count = timetableService.generateSessions(req.fromDate(), req.toDate());
         return ApiResponse.ok("Generated lecture sessions", Map.of("createdCount", count));
     }
 
     @PostMapping("/lecture-sessions/special")
-    @PreAuthorize("hasAnyRole('ADMIN', 'TEACHER')")
+    @PreAuthorize("hasRole('ADMIN')")
     public ApiResponse<TimetableService.LectureSessionDto> createSpecial(@Valid @RequestBody CreateSpecialSessionRequest req) {
         return ApiResponse.ok("Special lecture session created", timetableService.createSpecialSession(
                 req.classSectionId(), req.subjectId(), req.teacherId(), req.classroomId(),
@@ -115,6 +111,7 @@ public class TimetableController {
             @Valid @RequestBody UpdateSessionStatusRequest req
     ) {
         return ApiResponse.ok("Session updated", timetableService.updateSessionStatus(
-                id, req.status(), req.newDate(), req.newStartTime(), req.newEndTime(), req.topic()));
+                id, req.status(), req.newDate(), req.newStartTime(), req.newEndTime(), req.topic(),
+                req.confirmUnmarked(), req.reason()));
     }
 }

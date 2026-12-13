@@ -2,6 +2,9 @@ package com.attendiq.auth;
 
 import com.attendiq.common.ApiResponse;
 import com.attendiq.config.AttendIQProperties;
+import com.attendiq.common.RateLimitService;
+import com.attendiq.institution.Institution;
+import com.attendiq.onboarding.AccountAccessService;
 import com.attendiq.security.JwtAuthenticationFilter;
 import com.attendiq.security.Role;
 import com.attendiq.security.SecurityUtils;
@@ -29,25 +32,40 @@ public class AuthController {
     private final AuthService authService;
     private final AttendIQProperties properties;
 
-    public AuthController(AuthService authService, AttendIQProperties properties) {
+    private final InstitutionRegistrationService registrations;
+    private final AccountAccessService accountAccess;
+    private final RateLimitService rateLimit;
+
+    public AuthController(AuthService authService, AttendIQProperties properties,
+                          InstitutionRegistrationService registrations, AccountAccessService accountAccess,
+                          RateLimitService rateLimit) {
         this.authService = authService;
         this.properties = properties;
+        this.registrations = registrations;
+        this.accountAccess = accountAccess;
+        this.rateLimit = rateLimit;
     }
 
-    public record LoginRequest(@NotBlank @Email String email, @NotBlank String password, String totpCode) {}
+    public record LoginRequest(@NotBlank @Email @Size(max = 200) String email,
+                               @NotBlank @Size(max = 100) String password, @Size(max = 10) String totpCode) {}
     public record RegisterRequest(
             @NotBlank @Size(min = 2, max = 150) String fullName,
-            @NotBlank @Email String email,
-            @NotBlank @Size(min = 8, max = 100) String password,
-            @NotNull Role role,
-            String institutionCode,
-            String institutionName,
-            String identifierCode
+            @NotBlank @Email @Size(max = 200) String email,
+            @NotBlank @Size(min = 8, max = 72) String password,
+            @NotBlank @Size(min = 8, max = 72) String confirmPassword,
+            @Size(max = 64) String institutionCode,
+            @NotBlank @Size(max = 200) String institutionName,
+            @NotNull Institution.Type institutionType,
+            @NotBlank @Size(max = 64) String timezone,
+            boolean acceptedTerms,
+            Role role
     ) {}
+    public record ActivateAccountRequest(@NotBlank @Size(max = 128) String token,
+                                         @NotBlank @Size(min = 8, max = 72) String password) {}
     public record ChangePasswordRequest(@NotBlank String currentPassword, @NotBlank @Size(min = 8, max = 100) String newPassword) {}
-    public record ForgotPasswordRequest(@NotBlank @Email String email) {}
+    public record ForgotPasswordRequest(@NotBlank @Email @Size(max = 200) String email) {}
     public record ResetPasswordRequest(@NotBlank String token, @NotBlank @Size(min = 8, max = 100) String newPassword) {}
-    public record VerifyEmailRequest(@NotBlank String token) {}
+    public record VerifyEmailRequest(@NotBlank @Size(max = 128) String token, @Size(max = 72) String password) {}
     public record MfaCodeRequest(@NotBlank String code) {}
     public record DisableMfaRequest(@NotBlank String password) {}
     public record LoginResponse(AuthService.UserProfileDto user, boolean mfaRequired, String accessToken) {}
@@ -74,11 +92,16 @@ public class AuthController {
     }
 
     @PostMapping("/register")
-    public ApiResponse<AuthService.UserProfileDto> register(@Valid @RequestBody RegisterRequest req) {
-        AuthService.UserProfileDto profile = authService.register(
-                req.fullName(), req.email(), req.password(), req.role(),
-                req.institutionCode(), req.institutionName(), req.identifierCode());
-        return ApiResponse.ok("Registration successful", profile);
+    public ApiResponse<Void> register(@Valid @RequestBody RegisterRequest req, HttpServletRequest request) {
+        registrations.begin(req, request.getRemoteAddr());
+        return ApiResponse.ok("Check your email to verify and create your institution.", null);
+    }
+
+    @PostMapping("/activate-account")
+    public ApiResponse<Void> activateAccount(@Valid @RequestBody ActivateAccountRequest req, HttpServletRequest request) {
+        rateLimit.checkLimit("account-activation:" + request.getRemoteAddr(), 40, 3600);
+        accountAccess.activate(req.token(), req.password());
+        return ApiResponse.ok("Account activated. You can now sign in.", null);
     }
 
     @PostMapping("/refresh")
@@ -119,9 +142,9 @@ public class AuthController {
     }
 
     @PostMapping("/forgot-password")
-    public ApiResponse<Void> forgotPassword(@Valid @RequestBody ForgotPasswordRequest req) {
-        authService.requestPasswordReset(req.email());
-        return ApiResponse.ok("If the email exists, password reset instructions have been sent.", null);
+    public ApiResponse<Void> forgotPassword(@Valid @RequestBody ForgotPasswordRequest req, HttpServletRequest request) {
+        authService.requestPasswordReset(req.email(), request.getRemoteAddr());
+        return ApiResponse.ok("If this account is eligible for email recovery, please check your inbox.", null);
     }
 
     @PostMapping("/reset-password")
@@ -131,8 +154,11 @@ public class AuthController {
     }
 
     @PostMapping("/verify-email")
-    public ApiResponse<Void> verifyEmail(@Valid @RequestBody VerifyEmailRequest req) {
-        authService.verifyEmail(req.token());
+    public ApiResponse<Void> verifyEmail(@Valid @RequestBody VerifyEmailRequest req, HttpServletRequest request) {
+        rateLimit.checkLimit("email-verification:" + request.getRemoteAddr(), 40, 3600);
+        if (!registrations.verify(req.token(), req.password())) {
+            authService.verifyEmail(req.token());
+        }
         return ApiResponse.ok("Email verified.", null);
     }
 
@@ -157,17 +183,18 @@ public class AuthController {
     }
 
     private void setAuthCookies(HttpServletResponse response, String accessToken, String refreshToken) {
+        response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
         ResponseCookie accessCookie = ResponseCookie.from(JwtAuthenticationFilter.ACCESS_COOKIE_NAME, accessToken)
                 .httpOnly(true)
                 .secure(properties.isCookieSecure())
-                .sameSite("Lax")
+                .sameSite(properties.getCookieSameSite())
                 .path("/")
                 .maxAge(properties.getJwt().getAccessExpirationSeconds())
                 .build();
         ResponseCookie refreshCookie = ResponseCookie.from(REFRESH_COOKIE_NAME, refreshToken)
                 .httpOnly(true)
                 .secure(properties.isCookieSecure())
-                .sameSite("Lax")
+                .sameSite(properties.getCookieSameSite())
                 .path("/api/v1/auth")
                 .maxAge(properties.getJwt().getRefreshExpirationSeconds())
                 .build();
@@ -177,9 +204,9 @@ public class AuthController {
 
     private void clearAuthCookies(HttpServletResponse response) {
         response.addHeader(HttpHeaders.SET_COOKIE, ResponseCookie.from(JwtAuthenticationFilter.ACCESS_COOKIE_NAME, "")
-                .httpOnly(true).secure(properties.isCookieSecure()).sameSite("Lax").path("/").maxAge(0).build().toString());
+                .httpOnly(true).secure(properties.isCookieSecure()).sameSite(properties.getCookieSameSite()).path("/").maxAge(0).build().toString());
         response.addHeader(HttpHeaders.SET_COOKIE, ResponseCookie.from(REFRESH_COOKIE_NAME, "")
-                .httpOnly(true).secure(properties.isCookieSecure()).sameSite("Lax").path("/api/v1/auth").maxAge(0).build().toString());
+                .httpOnly(true).secure(properties.isCookieSecure()).sameSite(properties.getCookieSameSite()).path("/api/v1/auth").maxAge(0).build().toString());
     }
 
     private static String extractCookie(HttpServletRequest request, String name) {

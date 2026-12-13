@@ -29,10 +29,10 @@ public class ParentStudentLink {
     private String relationship = "GUARDIAN";
 
     @Column(nullable = false)
-    private boolean authorized = true;
+    private boolean authorized;
 
     @Column(name = "consent_granted_by_student", nullable = false)
-    private boolean consentGrantedByStudent = true;
+    private boolean consentGrantedByStudent;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt = Instant.now();

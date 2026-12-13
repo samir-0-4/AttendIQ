@@ -10,6 +10,15 @@ import java.time.Instant;
 @Table(name = "courses")
 public class Course {
 
+    @Column(nullable = false)
+    private boolean archived = false;
+
+    @Column(name = "duration_months")
+    private Integer durationMonths;
+
+    @Column(name = "semester_count")
+    private Integer semesterCount;
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
@@ -51,4 +60,10 @@ public class Course {
     public void setName(String name) { this.name = name; }
     public BigDecimal getCredits() { return credits; }
     public void setCredits(BigDecimal credits) { this.credits = credits; }
+    public boolean isArchived() { return archived; }
+    public void setArchived(boolean archived) { this.archived = archived; }
+    public Integer getDurationMonths() { return durationMonths; }
+    public void setDurationMonths(Integer durationMonths) { this.durationMonths = durationMonths; }
+    public Integer getSemesterCount() { return semesterCount; }
+    public void setSemesterCount(Integer semesterCount) { this.semesterCount = semesterCount; }
 }

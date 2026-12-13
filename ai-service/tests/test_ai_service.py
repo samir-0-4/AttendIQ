@@ -33,7 +33,8 @@ def test_health_and_status():
     assert r.status_code == 200
     assert r.json()["status"] == "healthy"
 
-    s = client.get("/status")
+    assert client.get("/status").status_code == 401
+    s = client.get("/status", headers=AUTH_HEADERS)
     assert s.status_code == 200
     assert s.json()["status"] == "online"
 

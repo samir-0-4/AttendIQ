@@ -1,26 +1,31 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, ReferenceLine } from 'recharts';
 import jsQR from 'jsqr';
 import { Camera, QrCode, ShieldCheck, Trash2, TrendingUp } from 'lucide-react';
 import { api, extractErrorMessage, unwrap } from '../../services/api';
 import { useAppStore } from '../../store/useAppStore';
-import { Button, Card, Input, PageHeader, Select, StatMetric, StatusBadge } from '../../components/ui/Primitives';
-import type { AttendanceRecord, LectureSession, PredictionResult, StudentAttendanceSummary } from '../../types/api';
+import { Button, Card, EmptyState, Input, PageHeader, Select, StatMetric, StatusBadge } from '../../components/ui/Primitives';
+import type { AttendanceRecord, ExcuseRequest, LectureSession, PredictionResult, StudentAttendanceSummary } from '../../types/api';
 
 export function StudentDashboard() {
   const addToast = useAppStore((s) => s.addToast);
   const qc = useQueryClient();
+  const [semesterId, setSemesterId] = useState<number | null>(null);
+  const [guideDismissed, setGuideDismissed] = useState(() =>
+    typeof window !== 'undefined' && window.localStorage.getItem('attendiq_student_guide_dismissed') === '1',
+  );
 
   const summaryQuery = useQuery({
-    queryKey: ['student', 'summary'],
-    queryFn: async () => unwrap<StudentAttendanceSummary>(await api.get('/attendance/my/summary')),
+    queryKey: semesterId === null ? ['student', 'summary'] : ['student', 'summary', semesterId],
+    queryFn: async () => unwrap<StudentAttendanceSummary>(await api.get('/attendance/my/summary', { params: { semesterId } })),
+    placeholderData: keepPreviousData,
   });
 
   const historyQuery = useQuery({
-    queryKey: ['student', 'history'],
-    queryFn: async () => unwrap<AttendanceRecord[]>(await api.get('/attendance/my/history')),
+    queryKey: ['student', 'history', semesterId],
+    queryFn: async () => unwrap<AttendanceRecord[]>(await api.get('/attendance/my/history', { params: { semesterId } })),
   });
 
   const predictionQuery = useQuery({
@@ -29,14 +34,21 @@ export function StudentDashboard() {
   });
 
   const sessionsQuery = useQuery({
-    queryKey: ['lecture-sessions'],
-    queryFn: async () => unwrap<LectureSession[]>(await api.get('/lecture-sessions')),
+    queryKey: ['lecture-sessions', 'upcoming'],
+    queryFn: async () => unwrap<LectureSession[]>(await api.get('/lecture-sessions', { params: { upcoming: true } })),
+    refetchInterval: 30_000,
+  });
+
+  const excusesQuery = useQuery({
+    queryKey: ['student', 'my-excuses-summary'],
+    queryFn: async () => unwrap<ExcuseRequest[]>(await api.get('/excuses/my')),
   });
 
   const [corrSessionId, setCorrSessionId] = useState<number | null>(null);
   const [corrReason, setCorrReason] = useState('');
 
   const summary = summaryQuery.data;
+  const placement = summary?.academicPlacement;
   const pred = predictionQuery.data;
 
   const submitCorrection = async (e: React.FormEvent) => {
@@ -60,8 +72,9 @@ export function StudentDashboard() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Student Attendance Hub"
-        description="Track subject-wise attendance, verify live sessions, and monitor risk forecasts."
+        title={summary?.studentName ?? 'Student attendance'}
+        description={summary ? [summary.rollNumber, placement?.department, placement?.program,
+          placement?.semester, placement?.section, placement?.academicYear].filter(Boolean).join(' · ') : undefined}
         actions={
           <div className="flex gap-2">
             <Link to="/student/checkin">
@@ -74,6 +87,37 @@ export function StudentDashboard() {
         }
       />
 
+      {summaryQuery.isError && <p role="alert" className="text-sm text-red-600">Your attendance could not be loaded.</p>}
+      {!guideDismissed && summary && (
+        <Card className="flex flex-wrap items-center justify-between gap-4 border-brand-200 bg-brand-50/60 p-4 text-xs dark:border-brand-900 dark:bg-brand-950/30">
+          <div className="space-y-1">
+            <p className="text-sm font-semibold text-slate-900 dark:text-white">First-Login &amp; Check-In Guide</p>
+            <p className="text-slate-600 dark:text-slate-300">
+              Your academic placement is managed by your institution. You can always check in with Dynamic QR or manual teacher marking; facial recognition is strictly opt-in.
+              {(excusesQuery.data?.filter((e) => e.status === 'PENDING' || e.status === 'CLARIFICATION_REQUIRED').length ?? 0) > 0 &&
+                ` · Open excuse requests: ${excusesQuery.data!.filter((e) => e.status === 'PENDING' || e.status === 'CLARIFICATION_REQUIRED').length}.`}
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Link to="/alerts"><Button size="sm" variant="outline">Notification Preferences</Button></Link>
+            <Link to="/student/biometrics"><Button size="sm" variant="outline">Privacy &amp; Guardian Access</Button></Link>
+            <Button size="sm" variant="ghost" onClick={() => {
+              window.localStorage.setItem('attendiq_student_guide_dismissed', '1');
+              setGuideDismissed(true);
+            }}>Dismiss</Button>
+          </div>
+        </Card>
+      )}
+      {!!summary?.semesterOptions.length && (
+        <Select label="Attendance semester" value={semesterId ?? ''} className="max-w-xs"
+          onChange={(event) => setSemesterId(event.target.value ? Number(event.target.value) : null)}>
+          <option value="">All semesters</option>
+          {summary.semesterOptions.map((option) => (
+            <option key={option.id} value={option.id}>{option.name} · {option.academicYear}</option>
+          ))}
+        </Select>
+      )}
+
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatMetric
           label="Overall Attendance"
@@ -82,12 +126,12 @@ export function StudentDashboard() {
           tone={summary?.belowThreshold ? 'danger' : 'success'}
         />
         <StatMetric
-          label="Attended Lectures"
-          value={summary ? summary.presentCount + summary.lateCount + summary.excusedCount : 0}
-          subtext={summary ? `Out of ${summary.totalLectures} conducted` : undefined}
+          label="Attendance credit"
+          value={summary?.weightedAttended ?? '—'}
+          subtext={summary ? `Over ${summary.totalLectures} finalized lectures` : undefined}
         />
         <StatMetric
-          label="Projected Semester %"
+          label="Overall attendance forecast"
           value={pred ? `${pred.projectedPercentage.toFixed(1)}%` : '—'}
           subtext={pred?.methodology}
           tone="brand"
@@ -140,6 +184,11 @@ export function StudentDashboard() {
       <div className="grid gap-6 lg:grid-cols-2">
         <Card className="p-5">
           <h2 className="mb-3 text-sm font-semibold">Today &amp; Upcoming Timetable</h2>
+          {sessionsQuery.isLoading && <p role="status" className="text-sm text-slate-500">Loading lectures…</p>}
+          {sessionsQuery.isError && <p role="alert" className="text-sm text-red-600">The lecture timetable could not be loaded.</p>}
+          {sessionsQuery.isSuccess && !sessionsQuery.data.length && (
+            <EmptyState title="No lectures scheduled" description="Upcoming lectures appear here once your institution schedules them." />
+          )}
           <div className="space-y-2">
             {(sessionsQuery.data ?? []).slice(0, 5).map((s) => (
               <div key={s.id} className="flex items-center justify-between rounded-lg border border-slate-200 p-3 text-xs dark:border-slate-800">
@@ -214,12 +263,13 @@ export function StudentCheckInPage() {
   const faceVideoRef = useRef<HTMLVideoElement | null>(null);
 
   const sessionsQuery = useQuery({
-    queryKey: ['lecture-sessions'],
-    queryFn: async () => unwrap<LectureSession[]>(await api.get('/lecture-sessions')),
+    queryKey: ['lecture-sessions', 'upcoming'],
+    queryFn: async () => unwrap<LectureSession[]>(await api.get('/lecture-sessions', { params: { upcoming: true } })),
+    refetchInterval: 15_000,
   });
 
-  const openSessions = (sessionsQuery.data ?? []).filter((s) => s.status === 'OPEN');
-  const targetSessionId = selectedSessionId ?? openSessions[0]?.id ?? null;
+  const openSessions = (sessionsQuery.data ?? []).filter((s) => s.checkInAvailable);
+  const targetSessionId = openSessions.find((s) => s.id === selectedSessionId)?.id ?? openSessions[0]?.id ?? null;
 
   const redeemQr = async (tokenToRedeem: string) => {
     try {
@@ -402,6 +452,10 @@ export function StudentBiometricsPage() {
   const addToast = useAppStore((s) => s.addToast);
   const qc = useQueryClient();
   const [files, setFiles] = useState<File[]>([]);
+  const [webcamActive, setWebcamActive] = useState(false);
+  const [capturing, setCapturing] = useState(false);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
 
   const consentQuery = useQuery({
     queryKey: ['recognition', 'consent'],
@@ -413,6 +467,76 @@ export function StudentBiometricsPage() {
         modelVersion: string | null;
       }>(await api.get('/recognition/consent')),
   });
+
+  const guardianLinksQuery = useQuery({
+    queryKey: ['student', 'guardian-consent'],
+    queryFn: async () =>
+      unwrap<Array<{ id: number; parentName: string; parentEmail: string; relationship: string; authorized: boolean; studentConsent: boolean }>>(
+        await api.get('/parents/my-consent'),
+      ),
+  });
+
+  const updateGuardianConsent = async (linkId: number, consent: boolean) => {
+    try {
+      await api.put(`/parents/my-consent/${linkId}`, null, { params: { consent } });
+      addToast({ title: consent ? 'Guardian sharing enabled' : 'Guardian sharing withdrawn', variant: 'info' });
+      qc.invalidateQueries({ queryKey: ['student', 'guardian-consent'] });
+    } catch (err) {
+      addToast({ title: 'Update failed', description: extractErrorMessage(err), variant: 'error' });
+    }
+  };
+
+  useEffect(() => () => {
+    streamRef.current?.getTracks().forEach((t) => t.stop());
+  }, []);
+
+  const startWebcam = async () => {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' } });
+      streamRef.current = stream;
+      if (videoRef.current) videoRef.current.srcObject = stream;
+      setWebcamActive(true);
+    } catch {
+      addToast({ title: 'Webcam unavailable', description: 'Allow camera permission or upload photos below.', variant: 'error' });
+    }
+  };
+
+  const stopWebcam = () => {
+    streamRef.current?.getTracks().forEach((t) => t.stop());
+    streamRef.current = null;
+    setWebcamActive(false);
+  };
+
+  const captureFromWebcam = async () => {
+    const video = videoRef.current;
+    if (!video || !video.videoWidth) return;
+    setCapturing(true);
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      const ctx = canvas.getContext('2d');
+      const captured: File[] = [];
+      for (let i = 0; i < 3; i++) {
+        ctx?.drawImage(video, 0, 0);
+        const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.9));
+        if (blob) captured.push(new File([blob], `webcam-sample-${i + 1}.jpg`, { type: 'image/jpeg' }));
+        if (i < 2) await new Promise((r) => setTimeout(r, 250));
+      }
+      if (captured.length) {
+        const fd = new FormData();
+        captured.forEach((f) => fd.append('images', f));
+        await api.post('/recognition/enroll', fd);
+        addToast({ title: 'Face samples captured and enrolled', variant: 'success' });
+        stopWebcam();
+        qc.invalidateQueries({ queryKey: ['recognition', 'consent'] });
+      }
+    } catch (err) {
+      addToast({ title: 'Webcam enrollment failed', description: extractErrorMessage(err), variant: 'error' });
+    } finally {
+      setCapturing(false);
+    }
+  };
 
   const updateConsent = async (consented: boolean) => {
     try {
@@ -477,26 +601,76 @@ export function StudentBiometricsPage() {
         </div>
 
         {consentQuery.data?.consented && (
-          <form onSubmit={handleEnroll} className="space-y-3 border-t border-slate-200 pt-4 dark:border-slate-800">
-            <label className="block text-xs font-medium">
-              Upload 1–3 clear frontal face photos (well-lit, single face)
-            </label>
-            <input
-              type="file"
-              accept="image/jpeg,image/png"
-              multiple
-              onChange={(e) => setFiles(Array.from(e.target.files ?? []))}
-              className="text-xs"
-            />
-            <div className="flex flex-wrap gap-2">
-              <Button type="submit" disabled={files.length === 0}>Enroll Face Samples</Button>
-              {consentQuery.data?.faceEnrolled && (
-                <Button type="button" variant="outline" onClick={deleteBiometrics}>
-                  <Trash2 className="h-3.5 w-3.5" /> Delete Biometric Data
-                </Button>
-              )}
+          <div className="space-y-4 border-t border-slate-200 pt-4 dark:border-slate-800">
+            <div className="space-y-2">
+              <div className="flex flex-wrap gap-2">
+                {webcamActive ? (
+                  <>
+                    <Button type="button" size="sm" disabled={capturing} onClick={captureFromWebcam}>
+                      <Camera className="h-3.5 w-3.5" /> {capturing ? 'Capturing...' : 'Capture 3 Samples & Enroll'}
+                    </Button>
+                    <Button type="button" size="sm" variant="outline" onClick={stopWebcam}>Close Camera</Button>
+                  </>
+                ) : (
+                  <Button type="button" size="sm" variant="outline" onClick={startWebcam}>
+                    <Camera className="h-3.5 w-3.5" /> Capture with Webcam
+                  </Button>
+                )}
+              </div>
+              <video ref={videoRef} autoPlay playsInline muted className={webcamActive ? 'max-h-64 rounded-lg border border-slate-200 dark:border-slate-800' : 'hidden'} />
             </div>
-          </form>
+
+            <form onSubmit={handleEnroll} className="space-y-3 border-t border-slate-100 pt-3 dark:border-slate-800/70">
+              <label className="block text-xs font-medium">
+                Or upload 1–3 clear frontal face photos (well-lit, single face)
+              </label>
+              <input
+                type="file"
+                accept="image/jpeg,image/png"
+                multiple
+                onChange={(e) => setFiles(Array.from(e.target.files ?? []))}
+                className="text-xs"
+              />
+              <div className="flex flex-wrap gap-2">
+                <Button type="submit" disabled={files.length === 0}>Enroll Uploaded Samples</Button>
+                {consentQuery.data?.faceEnrolled && (
+                  <Button type="button" variant="outline" onClick={deleteBiometrics}>
+                    <Trash2 className="h-3.5 w-3.5" /> Delete Biometric Data
+                  </Button>
+                )}
+              </div>
+            </form>
+          </div>
+        )}
+      </Card>
+
+      <Card className="space-y-3 p-6">
+        <h2 className="text-sm font-semibold">Guardian Attendance Access</h2>
+        <p className="text-xs text-slate-600 dark:text-slate-400">
+          Authorized parents or guardians linked by your institution can view your attendance summaries only when your consent is enabled. Medical documents and private chats are never shared.
+        </p>
+        {guardianLinksQuery.data && guardianLinksQuery.data.length > 0 ? (
+          <div className="divide-y divide-slate-200 dark:divide-slate-800">
+            {guardianLinksQuery.data.map((link) => (
+              <div key={link.id} className="flex flex-wrap items-center justify-between gap-3 py-3 text-xs">
+                <div>
+                  <p className="font-medium text-slate-900 dark:text-white">
+                    {link.parentName} <span className="text-slate-500">({link.relationship})</span>
+                  </p>
+                  <p className="text-slate-500">{link.parentEmail}</p>
+                </div>
+                <Button
+                  size="sm"
+                  variant={link.studentConsent ? 'danger' : 'primary'}
+                  onClick={() => updateGuardianConsent(link.id, !link.studentConsent)}
+                >
+                  {link.studentConsent ? 'Withdraw Access' : 'Allow Viewing'}
+                </Button>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="text-xs text-slate-500">No authorized parent or guardian links are currently configured for your account.</p>
         )}
       </Card>
     </div>

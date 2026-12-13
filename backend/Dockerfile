@@ -12,5 +12,5 @@ RUN addgroup -S attendiq && adduser -S attendiq -G attendiq \
 COPY --from=build /app/target/attendiq-backend-2.0.0.jar app.jar
 USER attendiq
 EXPOSE 8080
-HEALTHCHECK --interval=15s --timeout=5s --retries=5 CMD wget -qO- http://localhost:8080/actuator/health | grep -q UP || exit 1
-ENTRYPOINT ["java", "-jar", "/app/app.jar"]
+HEALTHCHECK --interval=15s --timeout=5s --retries=5 CMD wget -qO- "http://localhost:${PORT:-8080}/actuator/health" | grep -q UP || exit 1
+ENTRYPOINT ["sh", "-c", "java ${JAVA_OPTS:--XX:MaxRAMPercentage=75.0} -jar /app/app.jar"]

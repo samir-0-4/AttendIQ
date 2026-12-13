@@ -1,12 +1,20 @@
 package com.attendiq.department;
 
 import com.attendiq.institution.Institution;
+import com.attendiq.teacher.Teacher;
 import jakarta.persistence.*;
 import java.time.Instant;
 
 @Entity
 @Table(name = "departments")
 public class Department {
+
+    @Column(nullable = false)
+    private boolean archived = false;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "head_teacher_id")
+    private Teacher headTeacher;
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -38,4 +46,8 @@ public class Department {
     public void setCode(String code) { this.code = code; }
     public String getName() { return name; }
     public void setName(String name) { this.name = name; }
+    public boolean isArchived() { return archived; }
+    public void setArchived(boolean archived) { this.archived = archived; }
+    public Teacher getHeadTeacher() { return headTeacher; }
+    public void setHeadTeacher(Teacher headTeacher) { this.headTeacher = headTeacher; }
 }

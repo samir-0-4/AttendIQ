@@ -35,12 +35,15 @@ spring:
     properties:
       mail:
         smtp:
+          connectiontimeout: 5000
+          timeout: 5000
+          writetimeout: 5000
           auth: ${SMTP_AUTH:false}
           starttls:
             enable: ${SMTP_STARTTLS:false}
 
 server:
-  port: ${BACKEND_PORT:8080}
+  port: ${PORT:${BACKEND_PORT:8080}}
   servlet:
     encoding:
       charset: UTF-8
@@ -64,6 +67,8 @@ springdoc:
 attendiq:
   frontend-url: ${FRONTEND_URL:http://localhost:5173}
   cookie-secure: ${COOKIE_SECURE:false}
+  cookie-same-site: ${COOKIE_SAME_SITE:Lax}
+  demo-mode: ${ATTENDIQ_DEMO_MODE:false}
   jwt:
     secret: ${JWT_SECRET:dev-only-change-this-secret-key-at-least-64-characters-long-for-hs512-signing}
     access-expiration-seconds: ${JWT_ACCESS_EXP_SECONDS:900}
@@ -81,6 +86,12 @@ attendiq:
   storage:
     type: ${STORAGE_TYPE:local}
     path: ${STORAGE_PATH:./storage}
+    endpoint: ${STORAGE_ENDPOINT:}
+    bucket: ${STORAGE_BUCKET:}
+    region: ${STORAGE_REGION:auto}
+    access-key: ${STORAGE_ACCESS_KEY:}
+    secret-key: ${STORAGE_SECRET_KEY:}
   mail:
+    invitation-ttl-minutes: ${INVITATION_TTL_MINUTES:1440}
     from: ${SMTP_FROM:noreply@attendiq.local}
     enabled: ${MAIL_ENABLED:false}

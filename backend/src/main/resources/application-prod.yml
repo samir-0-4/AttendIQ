@@ -3,6 +3,13 @@ spring:
     url: ${DB_URL}
     username: ${DB_USER}
     password: ${DB_PASSWORD}
+    hikari:
+      maximum-pool-size: ${DB_POOL_SIZE:5}
+      minimum-idle: 0
+  flyway:
+    url: ${FLYWAY_DB_URL:${DB_URL}}
+    user: ${DB_USER}
+    password: ${DB_PASSWORD}
 
 attendiq:
   cookie-secure: true
@@ -13,10 +20,36 @@ attendiq:
   ai-service:
     url: ${AI_SERVICE_URL}
     token: ${AI_SERVICE_TOKEN}
+  storage:
+    type: ${STORAGE_TYPE:local}
+    path: ${STORAGE_PATH:./storage}
+    endpoint: ${STORAGE_ENDPOINT:}
+    bucket: ${STORAGE_BUCKET:}
+    region: ${STORAGE_REGION:auto}
+    access-key: ${STORAGE_ACCESS_KEY:}
+    secret-key: ${STORAGE_SECRET_KEY:}
   mail:
-    enabled: true
+    enabled: ${MAIL_ENABLED:false}
 
 logging:
   level:
     root: WARN
     com.attendiq: INFO
+
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
+
+management:
+  health:
+    mail:
+      enabled: ${MAIL_ENABLED:false}
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never

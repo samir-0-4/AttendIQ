@@ -11,13 +11,13 @@ import {
   Square,
   Users,
   WifiOff,
-  Pause,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { api, extractErrorMessage, unwrap } from '../../services/api';
 import { useAppStore } from '../../store/useAppStore';
-import { Button, Card, EmptyState, PageHeader, Select, StatMetric, StatusBadge } from '../../components/ui/Primitives';
-import type { AttendanceRecord, AttendanceStatus, CorrectionItem, LectureSession, PredictionResult } from '../../types/api';
+import { Button, Card, EmptyState, Input, PageHeader, Select, StatMetric, StatusBadge } from '../../components/ui/Primitives';
+import { SessionStatusDialog } from '../timetable/SessionStatusDialog';
+import type { AttendanceRecord, AttendanceStatus, CorrectionItem, ExcuseRequest, LectureSession, PageResponse, PredictionResult } from '../../types/api';
 
 export function TeacherDashboard() {
   const sessionsQuery = useQuery({
@@ -35,10 +35,26 @@ export function TeacherDashboard() {
     queryFn: async () => unwrap<CorrectionItem[]>(await api.get('/attendance/corrections')),
   });
 
+  const excusesQuery = useQuery({
+    queryKey: ['excuses', 'teacher-pending'],
+    queryFn: async () => unwrap<PageResponse<ExcuseRequest>>(await api.get('/excuses?status=PENDING&size=5')),
+  });
+
+  const subjectsQuery = useQuery({
+    queryKey: ['teacher', 'subjects'],
+    queryFn: async () => unwrap<Array<{ id: number; code: string; name: string }>>(await api.get('/subjects')),
+  });
+
+  const sectionsQuery = useQuery({
+    queryKey: ['teacher', 'sections'],
+    queryFn: async () => unwrap<Array<{ id: number; name: string }>>(await api.get('/class-sections')),
+  });
+
   const todayStr = new Date().toISOString().slice(0, 10);
   const todaySessions = (sessionsQuery.data ?? []).filter((s) => s.sessionDate === todayStr);
   const openSessions = (sessionsQuery.data ?? []).filter((s) => s.status === 'OPEN');
   const pendingCorr = (correctionsQuery.data ?? []).filter((c) => c.status === 'PENDING');
+  const pendingExcuses = excusesQuery.data?.totalElements ?? 0;
   const atRisk = (riskQuery.data ?? []).filter((r) => r.riskScore >= 45);
 
   return (
@@ -47,18 +63,39 @@ export function TeacherDashboard() {
         title="Faculty Teaching Console"
         description="Manage today's lectures, launch QR or AI attendance, and review student risk."
         actions={
-          <Link to="/teacher/attendance">
-            <Button>Take Attendance</Button>
-          </Link>
+          <div className="flex flex-wrap gap-2">
+            <Link to="/excuses">
+              <Button variant="outline">Review Excuses ({pendingExcuses})</Button>
+            </Link>
+            <Link to="/teacher/attendance">
+              <Button>Take Attendance</Button>
+            </Link>
+          </div>
         }
       />
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
         <StatMetric label="Today's Lectures" value={todaySessions.length} icon={<Users className="h-4 w-4" />} />
         <StatMetric label="Open Sessions" value={openSessions.length} tone="brand" icon={<Play className="h-4 w-4" />} />
+        <StatMetric label="Pending Excuses" value={pendingExcuses} tone={pendingExcuses ? 'warning' : 'neutral'} />
         <StatMetric label="Pending Corrections" value={pendingCorr.length} tone={pendingCorr.length ? 'warning' : 'neutral'} />
         <StatMetric label="At-Risk Students" value={atRisk.length} tone={atRisk.length ? 'danger' : 'success'} />
       </div>
+
+      {((subjectsQuery.data?.length ?? 0) > 0 || (sectionsQuery.data?.length ?? 0) > 0) && (
+        <Card className="p-4">
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs text-slate-600 dark:text-slate-300">
+            <span>
+              <strong>Assigned Subjects:</strong>{' '}
+              {(subjectsQuery.data ?? []).map((s) => `${s.code} (${s.name})`).join(', ') || 'None'}
+            </span>
+            <span>
+              <strong>Assigned Sections:</strong>{' '}
+              {(sectionsQuery.data ?? []).map((sec) => sec.name).join(', ') || 'None'}
+            </span>
+          </div>
+        </Card>
+      )}
 
       <div className="grid gap-6 lg:grid-cols-2">
         <Card className="p-5">
@@ -112,6 +149,7 @@ export function TeacherDashboard() {
 
 interface ClassroomDetectionPreview {
   lectureSessionId: number;
+  previewToken: string;
   totalFacesDetected: number;
   matchedCount: number;
   unknownFacesCount: number;
@@ -122,10 +160,15 @@ interface ClassroomDetectionPreview {
     studentName: string;
     rollNumber: string | null;
     confidence: number;
-    bbox: number[];
+    boundingBox: number[];
     matched: boolean;
   }>;
 }
+
+type MarkableStatus = Exclude<AttendanceStatus, 'NOT_MARKED'>;
+type AttendanceMode = 'manual' | 'qr' | 'excel' | 'photo' | 'corrections';
+interface ExcelRow { rowNumber: number; identifier: string; studentName: string | null; status: string | null; error: string | null }
+interface ExcelPreview { rows: ExcelRow[]; validCount: number; invalidCount: number }
 
 export function TeacherAttendancePage() {
   const addToast = useAppStore((s) => s.addToast);
@@ -133,15 +176,22 @@ export function TeacherAttendancePage() {
   const qc = useQueryClient();
 
   const [selectedSessionId, setSelectedSessionId] = useState<number | null>(null);
-  const [mode, setMode] = useState<'manual' | 'qr' | 'excel' | 'photo' | 'realtime' | 'corrections'>('manual');
-  const [draftStatuses, setDraftStatuses] = useState<Record<number, AttendanceStatus>>({});
+  const [mode, setMode] = useState<AttendanceMode>('manual');
+  const [draftStatuses, setDraftStatuses] = useState<Record<number, MarkableStatus>>({});
+  const [rosterSearch, setRosterSearch] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [closeSession, setCloseSession] = useState(false);
+  const [reviewReasons, setReviewReasons] = useState<Record<number, string>>({});
 
   // QR state
   const [qrData, setQrData] = useState<{ token: string; expiresAt: string; rotationSeconds: number } | null>(null);
   const [qrCountdown, setQrCountdown] = useState(0);
+  const [qrGenerating, setQrGenerating] = useState(false);
 
   // Excel state
   const [excelFile, setExcelFile] = useState<File | null>(null);
+  const [excelPreview, setExcelPreview] = useState<ExcelPreview | null>(null);
+  const [excelBusy, setExcelBusy] = useState(false);
 
   // Classroom Photo AI state
   const [photoPreviewUrl, setPhotoPreviewUrl] = useState<string | null>(null);
@@ -149,12 +199,10 @@ export function TeacherAttendancePage() {
   const [selectedMatchedIds, setSelectedMatchedIds] = useState<number[]>([]);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
-  // Real-time camera state
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [camActive, setCamActive] = useState(false);
-  const [camPaused, setCamPaused] = useState(false);
-  const [realtimeMatched, setRealtimeMatched] = useState<Map<number, { name: string; roll: string }>>(new Map());
   const streamRef = useRef<MediaStream | null>(null);
+  const [photoBusy, setPhotoBusy] = useState(false);
 
   const sessionsQuery = useQuery({
     queryKey: ['lecture-sessions'],
@@ -177,45 +225,69 @@ export function TeacherAttendancePage() {
     queryFn: async () => unwrap<CorrectionItem[]>(await api.get('/attendance/corrections')),
   });
 
-  // Sync roster statuses into local editor state
-  useEffect(() => {
-    if (rosterQuery.data) {
-      const next: Record<number, AttendanceStatus> = {};
-      rosterQuery.data.forEach((r) => {
-        next[r.studentId] = r.status === 'NOT_MARKED' ? 'PRESENT' : r.status;
-      });
-      setDraftStatuses(next);
-    }
-  }, [rosterQuery.data]);
+  const sessionId = activeSession?.id;
+  const isOpen = activeSession?.status === 'OPEN';
+  const visibleRoster = (rosterQuery.data ?? []).filter((record) =>
+    `${record.studentName} ${record.rollNumber}`.toLowerCase().includes(rosterSearch.trim().toLowerCase()),
+  );
+  const unmarkedCount = (rosterQuery.data ?? []).filter((record) => record.status === 'NOT_MARKED').length;
 
-  // Dynamic QR countdown & auto-rotate
   useEffect(() => {
-    if (!qrData) return;
-    const timer = setInterval(() => {
-      const secs = Math.max(0, Math.round((new Date(qrData.expiresAt).getTime() - Date.now()) / 1000));
-      setQrCountdown(secs);
-      if (secs === 0 && activeSession?.status === 'OPEN' && mode === 'qr') {
-        generateQrChallenge();
-      }
-    }, 1000);
-    return () => clearInterval(timer);
+    setDraftStatuses({});
+    setQrData(null);
+    setExcelFile(null);
+    setExcelPreview(null);
+    setPhotoPreviewUrl(null);
+    setPhotoPreviewResult(null);
+    setSelectedMatchedIds([]);
+  }, [sessionId]);
+
+  useEffect(() => () => {
+    if (photoPreviewUrl) URL.revokeObjectURL(photoPreviewUrl);
+  }, [photoPreviewUrl]);
+
+  useEffect(() => {
+    if (mode !== 'photo' || !isOpen) {
+      streamRef.current?.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+      setCamActive(false);
+    }
+    return () => {
+      streamRef.current?.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+    };
+  }, [mode, sessionId, isOpen]);
+
+  useEffect(() => {
+    if (!qrData || !isOpen || mode !== 'qr') return;
+    const timer = window.setInterval(() => {
+      const seconds = Math.max(0, Math.ceil((new Date(qrData.expiresAt).getTime() - Date.now()) / 1000));
+      setQrCountdown(seconds);
+    }, 400);
+    return () => window.clearInterval(timer);
+  }, [qrData, mode, isOpen]);
+
+  useEffect(() => {
+    if (!qrData || !isOpen || mode !== 'qr' || qrCountdown > 0 || qrGenerating || !sessionId) return;
+    void generateQrChallenge();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [qrData, mode, activeSession?.id]);
+  }, [qrData, isOpen, mode, qrCountdown, qrGenerating, sessionId]);
 
   // Draw bounding boxes when photoPreviewResult updates
   useEffect(() => {
     if (!photoPreviewUrl || !photoPreviewResult || !canvasRef.current) return;
     const img = new Image();
     img.onload = () => {
-      const canvas = canvasRef.current!;
+      const canvas = canvasRef.current;
+      if (!canvas) return;
       canvas.width = img.width;
       canvas.height = img.height;
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
       ctx.drawImage(img, 0, 0);
       photoPreviewResult.detections.forEach((det) => {
-        if (det.bbox.length !== 4) return;
-        const [x, y, w, h] = det.bbox;
+        if (det.boundingBox.length !== 4) return;
+        const [x, y, w, h] = det.boundingBox;
         ctx.strokeStyle = det.matched ? '#059669' : '#DC2626';
         ctx.lineWidth = Math.max(2, Math.round(img.width / 250));
         ctx.strokeRect(x, y, w, h);
@@ -232,11 +304,11 @@ export function TeacherAttendancePage() {
     img.src = photoPreviewUrl;
   }, [photoPreviewUrl, photoPreviewResult]);
 
-  const toggleSessionState = async (status: 'OPEN' | 'CLOSED') => {
+  const openSession = async () => {
     if (!activeSession) return;
     try {
-      await api.patch(`/lecture-sessions/${activeSession.id}/status`, { status });
-      addToast({ title: `Session ${status}`, variant: 'success' });
+      await api.patch(`/lecture-sessions/${activeSession.id}/status`, { status: 'OPEN' });
+      addToast({ title: 'Session opened', variant: 'success' });
       qc.invalidateQueries({ queryKey: ['lecture-sessions'] });
     } catch (err) {
       addToast({ title: 'Status update failed', description: extractErrorMessage(err), variant: 'error' });
@@ -244,35 +316,53 @@ export function TeacherAttendancePage() {
   };
 
   const handleBulkSave = async () => {
-    if (!activeSession || !rosterQuery.data) return;
-    const items = rosterQuery.data.map((r) => ({
-      studentId: r.studentId,
-      status: draftStatuses[r.studentId] || 'PRESENT',
-      remarks: 'Teacher roster submission',
-    }));
+    if (!activeSession || !isOpen || !rosterQuery.data) return;
+    const changed = rosterQuery.data.filter((record) => draftStatuses[record.studentId] && draftStatuses[record.studentId] !== record.status);
+    const overwrites = changed.filter((record) => record.status !== 'NOT_MARKED');
+    const reason = overwrites.length ? window.prompt(`Change ${overwrites.length} saved record(s)? Enter the reason for the audit log.`)?.trim() : '';
+    if (!changed.length || (overwrites.length && !reason)) return;
 
+    const items = changed.map((record) => ({
+      studentId: record.studentId,
+      status: draftStatuses[record.studentId],
+      remarks: reason || '',
+    }));
     if (!navigator.onLine) {
-      queueOfflineDraft({ sessionId: activeSession.id, items: items as any });
-      addToast({
-        title: 'Saved to Offline Draft Queue',
-        description: 'Will sync when network connection returns.',
-        variant: 'info',
-      });
+      if (overwrites.length) {
+        addToast({ title: 'Reconnect to change saved records', variant: 'error' });
+        return;
+      }
+      queueOfflineDraft({ sessionId: activeSession.id, items });
+      addToast({ title: 'Attendance draft queued', description: 'Use Sync Drafts when you reconnect.', variant: 'info' });
+      setDraftStatuses({});
       return;
     }
 
+    setSaving(true);
     try {
       await api.post('/attendance/bulk', {
         lectureSessionId: activeSession.id,
         items,
-        allowOverridePresent: true,
+        allowOverridePresent: overwrites.some((record) => record.status === 'PRESENT'),
       });
       addToast({ title: 'Attendance saved', variant: 'success' });
+      setDraftStatuses({});
       qc.invalidateQueries({ queryKey: ['attendance', 'session', activeSession.id] });
     } catch (err) {
       addToast({ title: 'Save failed', description: extractErrorMessage(err), variant: 'error' });
+    } finally {
+      setSaving(false);
     }
   };
+
+  function markUnrecorded(status: 'PRESENT' | 'ABSENT') {
+    const records = visibleRoster.filter((record) => record.status === 'NOT_MARKED');
+    if (status === 'ABSENT' && !window.confirm(`Set ${records.length} visible unmarked students to Absent?`)) return;
+    setDraftStatuses((previous) => ({
+      ...previous,
+      ...Object.fromEntries(records.map((record) => [record.studentId, status])),
+    }));
+  }
 
   const syncOfflineDrafts = async () => {
     for (const draft of offlineDrafts) {
@@ -292,7 +382,8 @@ export function TeacherAttendancePage() {
   };
 
   const generateQrChallenge = async () => {
-    if (!activeSession) return;
+    if (!activeSession || !isOpen || qrGenerating) return;
+    setQrGenerating(true);
     try {
       const res = unwrap<{ token: string; expiresAt: string; rotationSeconds: number }>(
         await api.post(`/attendance/qr/generate/${activeSession.id}`),
@@ -300,109 +391,130 @@ export function TeacherAttendancePage() {
       setQrData(res);
       setQrCountdown(res.rotationSeconds);
     } catch (err) {
+      setQrData(null);
       addToast({ title: 'QR generation failed', description: extractErrorMessage(err), variant: 'error' });
+    } finally {
+      setQrGenerating(false);
     }
   };
 
-  const handleExcelUpload = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!activeSession || !excelFile) return;
-    try {
-      const fd = new FormData();
-      fd.append('file', excelFile);
-      const res = unwrap<{ processed: number; skipped: number }>(
-        await api.post(`/attendance/session/${activeSession.id}/import-excel`, fd),
-      );
-      addToast({ title: 'Excel imported', description: `Processed ${res.processed}, skipped ${res.skipped}`, variant: 'success' });
-      setExcelFile(null);
-      qc.invalidateQueries({ queryKey: ['attendance', 'session', activeSession.id] });
-    } catch (err) {
-      addToast({ title: 'Upload failed', description: extractErrorMessage(err), variant: 'error' });
-    }
-  };
-
-  const handlePhotoUpload = async (file: File) => {
+  async function downloadExcelTemplate() {
     if (!activeSession) return;
-    setPhotoPreviewUrl(URL.createObjectURL(file));
     try {
-      const fd = new FormData();
-      fd.append('lectureSessionId', String(activeSession.id));
-      fd.append('image', file);
-      const res = unwrap<ClassroomDetectionPreview>(await api.post('/recognition/classroom-photo', fd));
-      setPhotoPreviewResult(res);
-      setSelectedMatchedIds(res.detections.filter((d) => d.matched && d.studentId).map((d) => d.studentId!));
+      const { data } = await api.get<Blob>(`/attendance/session/${activeSession.id}/excel-template`, { responseType: 'blob' });
+      const url = URL.createObjectURL(data);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `attendiq-attendance-${activeSession.id}.xlsx`;
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (err) {
-      addToast({ title: 'Classroom AI error', description: extractErrorMessage(err), variant: 'error' });
+      addToast({ title: 'Could not download template', description: extractErrorMessage(err), variant: 'error' });
     }
-  };
+  }
 
-  const confirmPhotoMatches = async (method: 'FACE_CLASSROOM_PHOTO' | 'FACE_REALTIME', ids: number[]) => {
-    if (!activeSession || ids.length === 0) return;
+  async function submitExcel(confirm: boolean) {
+    if (!activeSession || !excelFile || !isOpen) return;
+    setExcelBusy(true);
+    try {
+      const form = new FormData();
+      form.append('file', excelFile);
+      const base = `/attendance/session/${activeSession.id}`;
+      if (confirm) {
+        const result = unwrap<{ processed: number; skipped: number; rows: ExcelRow[] }>(await api.post(`${base}/import-excel`, form));
+        addToast({ title: 'Excel import completed', description: `${result.processed} processed, ${result.skipped} skipped`, variant: 'success' });
+        setExcelPreview({ rows: result.rows, validCount: 0, invalidCount: result.skipped });
+        setExcelFile(null);
+        qc.invalidateQueries({ queryKey: ['attendance', 'session', activeSession.id] });
+      } else {
+        setExcelPreview(unwrap<ExcelPreview>(await api.post(`${base}/preview-excel`, form)));
+      }
+    } catch (err) {
+      addToast({ title: 'Workbook could not be processed', description: extractErrorMessage(err), variant: 'error' });
+    } finally {
+      setExcelBusy(false);
+    }
+  }
+
+  async function handlePhotoUpload(file: Blob, name = 'classroom.jpg') {
+    if (!activeSession || !isOpen || photoBusy) return;
+    setPhotoBusy(true);
+    setPhotoPreviewUrl(URL.createObjectURL(file));
+    setPhotoPreviewResult(null);
+    setSelectedMatchedIds([]);
+    try {
+      const form = new FormData();
+      form.append('lectureSessionId', String(activeSession.id));
+      form.append('image', file, name);
+      const result = unwrap<ClassroomDetectionPreview>(await api.post('/recognition/classroom-photo', form));
+      setPhotoPreviewResult(result);
+    } catch (err) {
+      addToast({ title: 'Photo recognition unavailable', description: `${extractErrorMessage(err)} Use the manual roster or QR if available.`, variant: 'error' });
+    } finally {
+      setPhotoBusy(false);
+    }
+  }
+
+  async function confirmPhotoMatches() {
+    if (!activeSession || !photoPreviewResult || !selectedMatchedIds.length) return;
+    setPhotoBusy(true);
     try {
       await api.post('/recognition/classroom-confirm', {
         lectureSessionId: activeSession.id,
-        presentStudentIds: ids,
-        method,
+        presentStudentIds: selectedMatchedIds,
+        previewToken: photoPreviewResult.previewToken,
+        method: 'FACE_CLASSROOM_PHOTO',
       });
-      addToast({ title: `Confirmed ${ids.length} student(s) as PRESENT`, variant: 'success' });
+      addToast({ title: `Confirmed ${selectedMatchedIds.length} students as present`, variant: 'success' });
       setPhotoPreviewResult(null);
-      setRealtimeMatched(new Map());
+      setPhotoPreviewUrl(null);
       qc.invalidateQueries({ queryKey: ['attendance', 'session', activeSession.id] });
     } catch (err) {
       addToast({ title: 'Confirmation failed', description: extractErrorMessage(err), variant: 'error' });
+    } finally {
+      setPhotoBusy(false);
     }
-  };
+  }
 
-  const startRealtimeCam = async () => {
+  async function startCamera() {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
       streamRef.current = stream;
       if (videoRef.current) videoRef.current.srcObject = stream;
       setCamActive(true);
-      setCamPaused(false);
     } catch {
-      addToast({ title: 'Camera access denied', variant: 'error' });
+      addToast({ title: 'Camera unavailable', description: 'Check camera permission or upload a photo.', variant: 'error' });
     }
-  };
+  }
 
-  const stopRealtimeCam = () => {
-    streamRef.current?.getTracks().forEach((t) => t.stop());
+  function stopCamera() {
+    streamRef.current?.getTracks().forEach((track) => track.stop());
     streamRef.current = null;
     setCamActive(false);
-  };
+  }
 
-  useEffect(() => {
-    if (!camActive || camPaused || !activeSession) return;
-    const id = setInterval(async () => {
-      if (!videoRef.current) return;
-      const c = document.createElement('canvas');
-      c.width = 640;
-      c.height = 480;
-      const ctx = c.getContext('2d');
-      ctx?.drawImage(videoRef.current, 0, 0, c.width, c.height);
-      c.toBlob(async (blob) => {
-        if (!blob) return;
-        const fd = new FormData();
-        fd.append('lectureSessionId', String(activeSession.id));
-        fd.append('image', blob, 'frame.jpg');
-        try {
-          const res = unwrap<ClassroomDetectionPreview>(await api.post('/recognition/classroom-photo', fd));
-          setRealtimeMatched((prev) => {
-            const next = new Map(prev);
-            res.detections.forEach((d) => {
-              if (d.matched && d.studentId) {
-                next.set(d.studentId, { name: d.studentName, roll: d.rollNumber || '' });
-              }
-            });
-            return next;
-          });
-        } catch {
-          // ignore transient frame errors
-        }
-      }, 'image/jpeg');
-    }, 2500);
-    return () => clearInterval(id);
-  }, [camActive, camPaused, activeSession]);
+  function capturePhoto() {
+    const video = videoRef.current;
+    if (!video?.videoWidth) return;
+    const image = document.createElement('canvas');
+    image.width = video.videoWidth;
+    image.height = video.videoHeight;
+    image.getContext('2d')?.drawImage(video, 0, 0);
+    image.toBlob((blob) => { if (blob) void handlePhotoUpload(blob); }, 'image/jpeg');
+    stopCamera();
+  }
+
+  async function reviewCorrection(id: number, approve: boolean) {
+    const reviewComment = reviewReasons[id]?.trim();
+    if (!reviewComment) return;
+    try {
+      await api.post(`/attendance/corrections/${id}/review`, { approve, reviewComment });
+      qc.invalidateQueries({ queryKey: ['corrections'] });
+      addToast({ title: approve ? 'Correction approved' : 'Correction rejected', variant: 'success' });
+    } catch (err) {
+      addToast({ title: 'Review failed', description: extractErrorMessage(err), variant: 'error' });
+    }
+  }
 
   return (
     <div className="space-y-6">
@@ -413,12 +525,13 @@ export function TeacherAttendancePage() {
           activeSession && (
             <div className="flex items-center gap-2">
               <StatusBadge status={activeSession.status} />
-              {activeSession.status !== 'OPEN' ? (
-                <Button size="sm" onClick={() => toggleSessionState('OPEN')}>
+              {activeSession.status === 'SCHEDULED' && (
+                <Button size="sm" onClick={() => openSession()}>
                   <Play className="h-3.5 w-3.5" /> Open Session
                 </Button>
-              ) : (
-                <Button size="sm" variant="secondary" onClick={() => toggleSessionState('CLOSED')}>
+              )}
+              {isOpen && (
+                <Button size="sm" variant="secondary" onClick={() => setCloseSession(true)}>
                   <Square className="h-3.5 w-3.5" /> Close Session
                 </Button>
               )}
@@ -442,6 +555,7 @@ export function TeacherAttendancePage() {
           <Select
             label="Active Lecture Session"
             value={activeSession?.id ?? ''}
+            disabled={saving || excelBusy || photoBusy || qrGenerating}
             onChange={(e) => setSelectedSessionId(Number(e.target.value))}
           >
             {(sessionsQuery.data ?? []).map((s) => (
@@ -453,29 +567,40 @@ export function TeacherAttendancePage() {
         </div>
 
         <div className="flex flex-wrap gap-1.5">
-          {[
+          {([
             ['manual', 'Manual Roster'],
             ['qr', 'Dynamic QR'],
-            ['photo', 'Classroom Photo AI'],
-            ['realtime', 'Live Camera AI'],
+            ['photo', 'Classroom Photo'],
             ['excel', 'Excel Upload'],
             ['corrections', 'Corrections'],
-          ].map(([k, label]) => (
-            <Button key={k} size="sm" variant={mode === k ? 'primary' : 'outline'} onClick={() => setMode(k as any)}>
+          ] as const).map(([k, label]) => (
+            <Button key={k} size="sm" variant={mode === k ? 'primary' : 'outline'} onClick={() => setMode(k)}>
               {label}
             </Button>
           ))}
         </div>
       </div>
 
-      {!activeSession ? (
-        <EmptyState title="No lecture session selected" description="Create or generate lecture sessions first." />
-      ) : mode === 'manual' ? (
+      {sessionsQuery.isPending ? <p>Loading lecture sessions…</p> : sessionsQuery.isError ? (
+        <p role="alert" className="text-sm text-red-600">{extractErrorMessage(sessionsQuery.error)}</p>
+      ) : !activeSession && mode !== 'corrections' ? (
+        <EmptyState title="No lecture sessions assigned" description="Your administrator can generate sessions from the weekly timetable." />
+      ) : !isOpen && mode !== 'manual' && mode !== 'corrections' ? (
+        <EmptyState title="Session is closed to check-ins" description="Open a scheduled lecture to use this attendance method." />
+      ) : mode === 'manual' && activeSession ? (
         <Card className="overflow-hidden">
-          <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3 dark:border-slate-800">
-            <span className="text-sm font-semibold">Class Roster — {activeSession.classSectionName}</span>
-            <Button size="sm" onClick={handleBulkSave}>Save All Attendance</Button>
+          <div className="flex flex-wrap items-end justify-between gap-3 border-b border-slate-200 px-5 py-3 dark:border-slate-800">
+            <Input label="Search roster" placeholder="Name or roll number" value={rosterSearch} onChange={(event) => setRosterSearch(event.target.value)} />
+            <span className="text-sm text-slate-500">{unmarkedCount} unmarked</span>
+            {isOpen && <div className="flex flex-wrap gap-2">
+              <Button size="sm" variant="outline" disabled={!visibleRoster.some((r) => r.status === 'NOT_MARKED')} onClick={() => markUnrecorded('PRESENT')}>Mark visible present</Button>
+              <Button size="sm" variant="outline" disabled={!visibleRoster.some((r) => r.status === 'NOT_MARKED')} onClick={() => markUnrecorded('ABSENT')}>Mark visible absent</Button>
+              <Button size="sm" disabled={saving || !Object.keys(draftStatuses).length} onClick={handleBulkSave}>{saving ? 'Saving…' : 'Save changes'}</Button>
+            </div>}
           </div>
+          {rosterQuery.isPending && <p className="p-4 text-sm">Loading roster…</p>}
+          {rosterQuery.isError && <p className="p-4 text-sm text-red-600" role="alert">{extractErrorMessage(rosterQuery.error)}</p>}
+          {rosterQuery.isSuccess && !visibleRoster.length && <p className="p-4 text-sm">No students match this roster view.</p>}
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
               <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase text-slate-500 dark:border-slate-800 dark:bg-slate-950">
@@ -487,17 +612,21 @@ export function TeacherAttendancePage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                {(rosterQuery.data ?? []).map((r) => (
+                {visibleRoster.map((r) => (
                   <tr key={r.studentId}>
                     <td className="px-4 py-2.5 font-mono text-xs">{r.rollNumber}</td>
                     <td className="px-4 py-2.5 font-medium">{r.studentName}</td>
-                    <td className="px-4 py-2.5"><StatusBadge status={r.status} /></td>
+                    <td className="px-4 py-2.5"><StatusBadge status={r.status} />
+                      {r.method && <p className="text-xs text-slate-500">{r.method.replaceAll('_', ' ')}{r.markedAt && ` · ${new Date(r.markedAt).toLocaleString()}`}</p>}
+                    </td>
                     <td className="px-4 py-2.5">
                       <div className="flex flex-wrap gap-1.5">
-                        {(['PRESENT', 'LATE', 'ABSENT', 'EXCUSED'] as AttendanceStatus[]).map((st) => (
+                        {(['PRESENT', 'LATE', 'ABSENT', 'EXCUSED'] as const).map((st) => (
                           <button
                             key={st}
                             type="button"
+                            disabled={!isOpen || saving}
+                            aria-pressed={draftStatuses[r.studentId] === st}
                             onClick={() => setDraftStatuses((prev) => ({ ...prev, [r.studentId]: st }))}
                             className={`rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
                               draftStatuses[r.studentId] === st
@@ -526,7 +655,7 @@ export function TeacherAttendancePage() {
             <p className="text-xs text-slate-500">
               Students scan this code from their AttendIQ dashboard. Tokens expire automatically and prevent replay.
             </p>
-            {qrData ? (
+            {qrData && qrCountdown > 0 ? (
               <div className="space-y-3">
                 <div className="mx-auto inline-block rounded-xl border border-slate-200 bg-white p-4">
                   <QRCodeSVG value={qrData.token} size={220} />
@@ -539,7 +668,7 @@ export function TeacherAttendancePage() {
                 </p>
               </div>
             ) : null}
-            <Button onClick={generateQrChallenge}>
+            <Button disabled={qrGenerating} onClick={generateQrChallenge}>
               <RefreshCw className="h-4 w-4" /> {qrData ? 'Rotate Now' : 'Generate Dynamic QR'}
             </Button>
           </div>
@@ -553,16 +682,26 @@ export function TeacherAttendancePage() {
           <p className="mt-1 text-xs text-slate-500">
             Columns: Roll Number or Email, Status (PRESENT / ABSENT / LATE / EXCUSED), Remarks. Existing PRESENT records remain protected.
           </p>
-          <form onSubmit={handleExcelUpload} className="mt-4 flex flex-wrap gap-3">
-            <input
-              type="file"
-              accept=".xlsx"
-              required
-              onChange={(e) => setExcelFile(e.target.files?.[0] || null)}
-              className="rounded-lg border border-slate-200 px-3 py-2 text-xs dark:border-slate-700"
-            />
-            <Button type="submit" disabled={!excelFile}>Upload Workbook</Button>
-          </form>
+          <div className="mt-4 flex flex-wrap items-end gap-3">
+            <Button variant="outline" onClick={downloadExcelTemplate}>Download roster template</Button>
+            <label className="text-sm">Attendance workbook
+              <input type="file" accept=".xlsx" disabled={excelBusy}
+                onChange={(event) => { setExcelFile(event.target.files?.[0] ?? null); setExcelPreview(null); }}
+                className="block rounded-lg border border-slate-200 p-2 text-xs dark:border-slate-700" />
+            </label>
+            <Button disabled={!excelFile || excelBusy} onClick={() => submitExcel(false)}>Preview workbook</Button>
+          </div>
+          {excelPreview && (
+            <div className="mt-4 space-y-3">
+              <p className="text-sm">{excelPreview.validCount} ready · {excelPreview.invalidCount} skipped or invalid</p>
+              <ul className="max-h-64 space-y-1 overflow-y-auto text-sm">
+                {excelPreview.rows.map((row) => (
+                  <li key={row.rowNumber}>Row {row.rowNumber} · {row.studentName ?? row.identifier} · {row.error ?? row.status}</li>
+                ))}
+              </ul>
+              {excelFile && <Button disabled={excelBusy || excelPreview.validCount === 0} onClick={() => submitExcel(true)}>Import valid rows</Button>}
+            </div>
+          )}
         </Card>
       ) : mode === 'photo' ? (
         <Card className="space-y-4 p-6">
@@ -570,96 +709,51 @@ export function TeacherAttendancePage() {
           <p className="text-xs text-slate-500">
             Detects faces against the enrolled section roster only. Undetected students are never automatically marked absent.
           </p>
-          <input
-            type="file"
-            accept="image/*"
-            onChange={(e) => e.target.files?.[0] && handlePhotoUpload(e.target.files[0])}
-            className="text-xs"
-          />
-          {photoPreviewUrl && (
-            <div className="grid gap-6 lg:grid-cols-12">
-              <div className="lg:col-span-7">
-                <canvas ref={canvasRef} className="max-h-96 w-full rounded-lg border border-slate-200 object-contain dark:border-slate-800" />
-              </div>
-              <div className="space-y-3 lg:col-span-5">
-                {photoPreviewResult && (
-                  <>
-                    <p className="text-xs text-slate-600 dark:text-slate-300">
-                      Detected: <strong>{photoPreviewResult.totalFacesDetected}</strong> · Matched:{' '}
-                      <strong>{photoPreviewResult.matchedCount}</strong> · Unknown:{' '}
-                      <strong>{photoPreviewResult.unknownFacesCount}</strong>
-                    </p>
-                    <div className="max-h-60 space-y-1.5 overflow-y-auto">
-                      {photoPreviewResult.detections
-                        .filter((d) => d.matched && d.studentId)
-                        .map((d) => (
-                          <label key={d.studentId} className="flex items-center justify-between rounded-lg border border-slate-200 px-3 py-2 text-xs dark:border-slate-800">
-                            <span>{d.studentName} ({d.rollNumber})</span>
-                            <input
-                              type="checkbox"
-                              checked={selectedMatchedIds.includes(d.studentId!)}
-                              onChange={(e) =>
-                                setSelectedMatchedIds((prev) =>
-                                  e.target.checked ? [...prev, d.studentId!] : prev.filter((id) => id !== d.studentId),
-                                )
-                              }
-                            />
-                          </label>
-                        ))}
-                    </div>
-                    <Button onClick={() => confirmPhotoMatches('FACE_CLASSROOM_PHOTO', selectedMatchedIds)}>
-                      <CheckCircle2 className="h-4 w-4" /> Confirm {selectedMatchedIds.length} Present
-                    </Button>
-                  </>
-                )}
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="text-sm">Classroom photo
+              <input type="file" accept="image/jpeg,image/png" disabled={photoBusy} className="block text-xs"
+                onChange={(event) => { const file = event.target.files?.[0]; if (file) void handlePhotoUpload(file, file.name); }} />
+            </label>
+            {camActive ? <>
+              <Button onClick={capturePhoto}>Capture and review</Button>
+              <Button variant="outline" onClick={stopCamera}>Stop camera</Button>
+            </> : <Button variant="outline" disabled={photoBusy} onClick={startCamera}><Camera className="h-4 w-4" /> Open camera</Button>}
+          </div>
+          <video ref={videoRef} autoPlay playsInline muted className={camActive ? 'max-h-80 rounded-lg' : 'hidden'} />
+          {photoBusy && <p role="status" className="text-sm">Processing classroom photo…</p>}
+          {photoPreviewResult && (
+            <div className="grid gap-6 lg:grid-cols-2">
+              <canvas ref={canvasRef} aria-label="Classroom photo with detected face boundaries"
+                className="max-h-96 w-full rounded-lg border border-slate-200 object-contain dark:border-slate-800" />
+              <div className="space-y-3">
+                <p className="text-sm">Detected {photoPreviewResult.totalFacesDetected} · Matched {photoPreviewResult.matchedCount} · Unknown {photoPreviewResult.unknownFacesCount}</p>
+                <p className="text-xs text-slate-500">Similarity scores compare detected faces with enrolled samples. Confirm each identity before recording attendance.</p>
+                <div className="max-h-64 space-y-1.5 overflow-y-auto">
+                  {photoPreviewResult.detections.map((detection, index) => (
+                    <label key={index} className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm dark:border-slate-800">
+                      <span>{detection.studentId === null ? 'Unmatched face' : `${detection.studentName} (${detection.rollNumber})`} · {(detection.confidence * 100).toFixed(0)}%</span>
+                      {detection.matched && detection.studentId !== null && <input
+                        type="checkbox" checked={selectedMatchedIds.includes(detection.studentId)}
+                        onChange={(event) => {
+                          const id = detection.studentId;
+                          if (id === null) return;
+                          setSelectedMatchedIds((previous) => event.target.checked ? [...previous, id] : previous.filter((value) => value !== id));
+                        }} />}
+                    </label>
+                  ))}
+                </div>
+                <Button disabled={!selectedMatchedIds.length || photoBusy} onClick={confirmPhotoMatches}>
+                  <CheckCircle2 className="h-4 w-4" /> Confirm {selectedMatchedIds.length} present
+                </Button>
               </div>
             </div>
           )}
         </Card>
-      ) : mode === 'realtime' ? (
-        <Card className="space-y-4 p-6">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="text-base font-semibold">Live Classroom Camera Recognition</h2>
-              <p className="text-xs text-slate-500">Teacher-controlled session scanning. Unknown faces are processed transiently and not retained.</p>
-            </div>
-            <div className="flex gap-2">
-              {!camActive ? (
-                <Button onClick={startRealtimeCam}><Camera className="h-4 w-4" /> Start Camera</Button>
-              ) : (
-                <>
-                  <Button variant="outline" onClick={() => setCamPaused((p) => !p)}>
-                    <Pause className="h-4 w-4" /> {camPaused ? 'Resume' : 'Pause'}
-                  </Button>
-                  <Button variant="danger" onClick={stopRealtimeCam}>Stop</Button>
-                </>
-              )}
-            </div>
-          </div>
-          <div className="grid gap-6 lg:grid-cols-12">
-            <video ref={videoRef} autoPlay playsInline muted className="aspect-video w-full rounded-lg bg-slate-950 lg:col-span-7" />
-            <div className="space-y-3 lg:col-span-5">
-              <p className="text-xs font-semibold uppercase text-slate-500">
-                Matched in Session ({realtimeMatched.size})
-              </p>
-              <div className="max-h-60 space-y-1.5 overflow-y-auto">
-                {Array.from(realtimeMatched.entries()).map(([sid, info]) => (
-                  <div key={sid} className="rounded-lg border border-emerald-200 bg-emerald-50/50 px-3 py-2 text-xs dark:border-emerald-900 dark:bg-emerald-950/20">
-                    {info.name} ({info.roll})
-                  </div>
-                ))}
-              </div>
-              <Button
-                disabled={realtimeMatched.size === 0}
-                onClick={() => confirmPhotoMatches('FACE_REALTIME', Array.from(realtimeMatched.keys()))}
-              >
-                Confirm Matched Students
-              </Button>
-            </div>
-          </div>
-        </Card>
       ) : (
         <Card className="overflow-hidden">
+          {correctionsQuery.isPending && <p className="p-4">Loading corrections…</p>}
+          {correctionsQuery.isError && <p className="p-4 text-sm text-red-600" role="alert">{extractErrorMessage(correctionsQuery.error)}</p>}
+          {correctionsQuery.isSuccess && correctionsQuery.data.length === 0 && <EmptyState title="No attendance corrections" description="Student requests for your sessions appear here." />}
           <div className="divide-y divide-slate-200 dark:divide-slate-800">
             {(correctionsQuery.data ?? []).map((c) => (
               <div key={c.id} className="flex flex-wrap items-center justify-between gap-3 p-4 text-sm">
@@ -671,26 +765,10 @@ export function TeacherAttendancePage() {
                   <StatusBadge status={c.status} />
                   {c.status === 'PENDING' && (
                     <>
-                      <Button
-                        size="sm"
-                        onClick={async () => {
-                          await api.post(`/attendance/corrections/${c.id}/review`, { approve: true, reviewComment: 'Approved by teacher' });
-                          qc.invalidateQueries({ queryKey: ['corrections'] });
-                          addToast({ title: 'Correction approved', variant: 'success' });
-                        }}
-                      >
-                        Approve
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="danger"
-                        onClick={async () => {
-                          await api.post(`/attendance/corrections/${c.id}/review`, { approve: false, reviewComment: 'Declined by teacher' });
-                          qc.invalidateQueries({ queryKey: ['corrections'] });
-                        }}
-                      >
-                        Reject
-                      </Button>
+                      <Input label="Decision reason" value={reviewReasons[c.id] ?? ''}
+                        onChange={(event) => setReviewReasons((previous) => ({ ...previous, [c.id]: event.target.value }))} />
+                      <Button size="sm" disabled={!reviewReasons[c.id]?.trim()} onClick={() => reviewCorrection(c.id, true)}>Approve</Button>
+                      <Button size="sm" variant="danger" disabled={!reviewReasons[c.id]?.trim()} onClick={() => reviewCorrection(c.id, false)}>Reject</Button>
                     </>
                   )}
                 </div>
@@ -698,6 +776,15 @@ export function TeacherAttendancePage() {
             ))}
           </div>
         </Card>
+      )}
+      {closeSession && activeSession && (
+        <SessionStatusDialog transition={{ session: activeSession, status: 'CLOSED' }} onDismiss={() => setCloseSession(false)}
+          onSuccess={() => {
+            setCloseSession(false);
+            addToast({ title: 'Session closed', variant: 'success' });
+            qc.invalidateQueries({ queryKey: ['lecture-sessions'] });
+            qc.invalidateQueries({ queryKey: ['attendance'] });
+          }} />
       )}
     </div>
   );

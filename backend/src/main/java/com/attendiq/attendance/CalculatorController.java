@@ -19,7 +19,7 @@ public class CalculatorController {
 
     public record CalculatorRequest(
             @Min(0) int totalConducted,
-            @Min(0) int totalAttended,
+            @DecimalMin("0") double totalAttended,
             @DecimalMin("1.0") @DecimalMax("100.0") double requiredPercentage,
             @Min(0) int remainingScheduled
     ) {}

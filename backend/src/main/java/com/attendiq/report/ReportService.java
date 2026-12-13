@@ -1,14 +1,14 @@
 package com.attendiq.report;
 
 import com.attendiq.attendance.AttendanceRecord;
-import com.attendiq.attendance.AttendanceRecordRepository;
+import com.attendiq.attendance.AttendanceService;
 import com.attendiq.attendance.AttendanceStatus;
 import com.attendiq.audit.AuditService;
 import com.attendiq.common.PageResponse;
 import com.attendiq.parent.ParentStudentLinkRepository;
+import com.attendiq.parent.ParentRepository;
 import com.attendiq.security.Role;
 import com.attendiq.security.SecurityUtils;
-import com.attendiq.student.Student;
 import com.attendiq.student.StudentRepository;
 import com.lowagie.text.Document;
 import com.lowagie.text.FontFactory;
@@ -29,24 +29,27 @@ import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.stream.Collectors;
 
 @Service
 public class ReportService {
 
-    private final AttendanceRecordRepository attendanceRepository;
+    private final AttendanceService attendanceService;
     private final StudentRepository studentRepository;
     private final ParentStudentLinkRepository parentLinkRepository;
+    private final ParentRepository parentRepository;
     private final AuditService auditService;
 
-    public ReportService(AttendanceRecordRepository attendanceRepository,
+    public ReportService(AttendanceService attendanceService,
                          StudentRepository studentRepository,
-                         ParentStudentLinkRepository parentLinkRepository,
+                         ParentStudentLinkRepository parentLinkRepository, ParentRepository parentRepository,
                          AuditService auditService) {
-        this.attendanceRepository = attendanceRepository;
+        this.attendanceService = attendanceService;
         this.studentRepository = studentRepository;
         this.parentLinkRepository = parentLinkRepository;
+        this.parentRepository = parentRepository;
         this.auditService = auditService;
     }
 
@@ -68,36 +71,21 @@ public class ReportService {
     public List<ReportRowDto> queryRows(LocalDate from, LocalDate to, Long departmentId, Long subjectId,
                                         Long sectionId, Long studentId, AttendanceStatus status, String search) {
         var principal = SecurityUtils.currentUser();
-        LocalDate start = from != null ? from : LocalDate.now().minusDays(30);
-        LocalDate end = to != null ? to : LocalDate.now();
-
         Set<Long> allowedStudentIds = resolveAllowedStudentIds(principal.getRole(), principal.getId());
-
-        return attendanceRepository
-                .findByInstitutionIdAndLectureSessionSessionDateBetween(principal.getInstitutionId(), start, end)
+        String query = search == null ? "" : search.strip().toLowerCase(Locale.ROOT);
+        return attendanceService.conductedRecords(from, to)
                 .stream()
-                .filter(r -> {
-                    if (principal.getRole() == Role.TEACHER) {
-                        return r.getLectureSession().getTeacher().getUser().getId().equals(principal.getId());
-                    }
-                    if (allowedStudentIds != null) {
-                        return allowedStudentIds.contains(r.getStudent().getId());
-                    }
-                    return true;
-                })
+                .filter(r -> allowedStudentIds == null || allowedStudentIds.contains(r.getStudent().getId()))
                 .filter(r -> departmentId == null || r.getLectureSession().getClassSection().getDepartment().getId().equals(departmentId))
                 .filter(r -> subjectId == null || r.getLectureSession().getSubject().getId().equals(subjectId))
                 .filter(r -> sectionId == null || r.getLectureSession().getClassSection().getId().equals(sectionId))
                 .filter(r -> studentId == null || r.getStudent().getId().equals(studentId))
                 .filter(r -> status == null || r.getStatus() == status)
-                .filter(r -> {
-                    if (search == null || search.isBlank()) return true;
-                    String q = search.trim().toLowerCase();
-                    return r.getStudent().getUser().getFullName().toLowerCase().contains(q)
-                            || r.getStudent().getRollNumber().toLowerCase().contains(q)
-                            || r.getLectureSession().getSubject().getCode().toLowerCase().contains(q)
-                            || r.getLectureSession().getSubject().getName().toLowerCase().contains(q);
-                })
+                .filter(r -> query.isEmpty()
+                        || r.getStudent().getUser().getFullName().toLowerCase(Locale.ROOT).contains(query)
+                        || r.getStudent().getRollNumber().toLowerCase(Locale.ROOT).contains(query)
+                        || r.getLectureSession().getSubject().getCode().toLowerCase(Locale.ROOT).contains(query)
+                        || r.getLectureSession().getSubject().getName().toLowerCase(Locale.ROOT).contains(query))
                 .sorted(Comparator.comparing((AttendanceRecord r) -> r.getLectureSession().getSessionDate()).reversed())
                 .map(r -> new ReportRowDto(
                         r.getId(),
@@ -122,7 +110,7 @@ public class ReportService {
         List<ReportRowDto> all = queryRows(from, to, departmentId, subjectId, sectionId, studentId, status, search);
         int safeSize = Math.min(100, Math.max(1, size));
         int safePage = Math.max(0, page);
-        int startIdx = Math.min(all.size(), safePage * safeSize);
+        int startIdx = (int) Math.min(all.size(), (long) safePage * safeSize);
         int endIdx = Math.min(all.size(), startIdx + safeSize);
         int totalPages = (int) Math.ceil((double) all.size() / safeSize);
         return new PageResponse<>(
@@ -221,25 +209,19 @@ public class ReportService {
             return studentRepository.findByUserId(userId).map(s -> Set.of(s.getId())).orElse(Set.of());
         }
         if (role == Role.PARENT) {
-            return parentLinkRepository.findAll().stream()
-                    .filter(l -> l.isAuthorized() && l.isConsentGrantedByStudent()
-                            && l.getParent().getUser().getId().equals(userId))
-                    .map(l -> l.getStudent().getId())
-                    .collect(Collectors.toSet());
+            return parentRepository.findByUserId(userId)
+                    .map(parent -> parentLinkRepository.findByParentIdAndAuthorizedTrueAndConsentGrantedByStudentTrue(parent.getId())
+                            .stream().map(link -> link.getStudent().getId()).collect(Collectors.toSet()))
+                    .orElse(Set.of());
         }
         return null;
     }
 
     public static String sanitizeFormula(String value) {
         if (value == null) return "";
-        String trimmed = value;
-        if (!trimmed.isEmpty()) {
-            char first = trimmed.charAt(0);
-            if (first == '=' || first == '+' || first == '-' || first == '@' || first == '\t' || first == '\r') {
-                trimmed = "'" + trimmed;
-            }
-        }
-        return trimmed;
+        String trimmed = value.stripLeading();
+        return value.startsWith("\t") || value.startsWith("\r") || value.startsWith("\n")
+                || (!trimmed.isEmpty() && "=+-@".indexOf(trimmed.charAt(0)) >= 0) ? "'" + value : value;
     }
 
     private static String csvCell(String value) {

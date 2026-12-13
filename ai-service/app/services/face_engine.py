@@ -1,10 +1,12 @@
 import os
+import io
 import json
 import logging
 from pathlib import Path
 from typing import Any
 
 import numpy as np
+from PIL import Image
 
 from app.core.config import settings
 from app.schemas.models import (
@@ -53,31 +55,42 @@ class FaceEngine:
             if self.use_onnx:
                 try:
                     self.sface = cv2.FaceRecognizerSF.create(str(self.sface_path), "")
+                    cv2.FaceDetectorYN.create(str(self.yunet_path), "", (320, 320))
                 except Exception as exc:
-                    logger.warning("Failed to load SFace ONNX model, falling back to OpenCV Haar+Descriptor: %s", exc)
+                    logger.warning("Failed to load face models: %s", exc)
                     self.use_onnx = False
 
     @property
     def model_version(self) -> str:
-        if not CV2_AVAILABLE:
+        if not self.real_available:
             return "mock_dev_v1" if self.mock_allowed else "unavailable"
         return "yunet_sface_onnx_v1" if self.use_onnx else "opencv_haar_descriptor_v1"
 
     @property
     def mock_allowed(self) -> bool:
-        return settings.allow_mock_ai and settings.app_env.lower() in {"dev", "development", "test"}
+        return settings.allow_mock_ai and settings.development
+
+    @property
+    def real_available(self) -> bool:
+        return CV2_AVAILABLE and (self.use_onnx or settings.development)
 
     def status_info(self) -> dict[str, Any]:
         return {
             "cv2_available": CV2_AVAILABLE,
             "onnx_models_loaded": self.use_onnx,
-            "ai_available": CV2_AVAILABLE or self.mock_allowed,
+            "ai_available": self.real_available or self.mock_allowed,
             "model_version": self.model_version,
-            "ai_mode": "REAL" if CV2_AVAILABLE else ("MOCK" if self.mock_allowed else "UNAVAILABLE"),
+            "ai_mode": "REAL" if self.real_available else ("MOCK" if self.mock_allowed else "UNAVAILABLE"),
         }
 
     def _decode_image(self, data: bytes):
         if not CV2_AVAILABLE:
+            return None
+        try:
+            with Image.open(io.BytesIO(data)) as image:
+                if image.width * image.height > settings.max_image_pixels:
+                    return None
+        except (OSError, Image.DecompressionBombError):
             return None
         arr = np.frombuffer(data, np.uint8)
         img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
@@ -160,7 +173,7 @@ class FaceEngine:
         return quality, round(blur_var, 2), round(brightness, 2)
 
     def enroll(self, image_bytes_list: list[bytes]) -> EnrollResponse:
-        if not CV2_AVAILABLE:
+        if not self.real_available:
             if self.mock_allowed:
                 samples = [
                     FaceSampleResult(
@@ -231,7 +244,7 @@ class FaceEngine:
         )
 
     def verify_live(self, frames_bytes: list[bytes], challenge_type: str, reference_embeddings: list[list[float]]) -> VerifyFaceResponse:
-        if not CV2_AVAILABLE:
+        if not self.real_available:
             if self.mock_allowed:
                 return VerifyFaceResponse(
                     verified=True,
@@ -256,10 +269,10 @@ class FaceEngine:
 
         decoded = [self._decode_image(b) for b in frames_bytes]
         decoded = [img for img in decoded if img is not None]
-        if not decoded:
+        if len(decoded) < 2 or len(decoded) != len(frames_bytes):
             return VerifyFaceResponse(
                 verified=False, matched=False, liveness_passed=False, confidence=0.0,
-                anti_spoof_status="INVALID_FRAME", message="No valid camera frames received.",
+                anti_spoof_status="INVALID_FRAME", message="Capture a sequence of valid camera frames.",
                 model_version=self.model_version,
             )
 
@@ -280,13 +293,17 @@ class FaceEngine:
 
         face_centers_x: list[float] = []
         eye_counts: list[int] = []
-        best_sim = -1.0
+        frame_similarities: list[float] = []
         spoof_flags = 0
 
         for img in decoded:
             faces = self._detect_faces(img)
-            if not faces:
-                continue
+            if len(faces) != 1:
+                return VerifyFaceResponse(
+                    verified=False, matched=False, liveness_passed=False, confidence=0.0,
+                    anti_spoof_status="FACE_COUNT", message="Keep exactly one face in the camera frame.",
+                    model_version=self.model_version,
+                )
             bbox, raw = faces[0]
             x, y, bw, bh = bbox
             face_centers_x.append((x + bw / 2.0) / max(1, img.shape[1]))
@@ -306,17 +323,9 @@ class FaceEngine:
                 eye_counts.append(len(eyes))
 
             emb = self._extract_embedding(img, bbox, raw)
-            for ref in reference_embeddings:
-                sim = self._cosine_similarity(emb, ref)
-                if sim > best_sim:
-                    best_sim = sim
+            frame_similarities.append(max((self._cosine_similarity(emb, ref) for ref in reference_embeddings), default=-1.0))
 
-        if not face_centers_x:
-            return VerifyFaceResponse(
-                verified=False, matched=False, liveness_passed=False, confidence=0.0,
-                anti_spoof_status="NO_FACE", message="No face detected. Center your face in the frame.",
-                model_version=self.model_version,
-            )
+        best_sim = min(frame_similarities)
 
         if spoof_flags > len(decoded) // 2:
             return VerifyFaceResponse(
@@ -335,16 +344,18 @@ class FaceEngine:
                 model_version=self.model_version,
             )
 
+        blink = any(first > 0 and middle == 0 and last > 0
+                    for first, middle, last in zip(eye_counts, eye_counts[1:], eye_counts[2:]))
+        delta = face_centers_x[-1] - face_centers_x[0]
         liveness_passed = False
         if challenge_type == "BLINK":
-            # Detect eye-count drop or recovery across frames
-            liveness_passed = (len(eye_counts) >= 2 and (min(eye_counts) < max(eye_counts) or min(eye_counts) == 0)) or (len(decoded) == 1 and eye_counts and eye_counts[0] == 0)
-        elif challenge_type in {"HEAD_LEFT", "HEAD_RIGHT"}:
-            if len(face_centers_x) >= 2:
-                delta_x = max(face_centers_x) - min(face_centers_x)
-                liveness_passed = delta_x >= 0.03
-        else:
-            liveness_passed = len(face_centers_x) >= 2 and (max(face_centers_x) - min(face_centers_x) >= 0.025)
+            liveness_passed = blink
+        elif challenge_type == "HEAD_LEFT":
+            liveness_passed = delta >= 0.03
+        elif challenge_type == "HEAD_RIGHT":
+            liveness_passed = delta <= -0.03
+        elif challenge_type == "BLINK_AND_TURN":
+            liveness_passed = blink and abs(delta) >= 0.03
 
         if not liveness_passed:
             return VerifyFaceResponse(
@@ -365,7 +376,7 @@ class FaceEngine:
         )
 
     def recognize_class(self, image_bytes: bytes, known_encodings_json: str, threshold: float) -> ClassroomRecognizeResponse:
-        if not CV2_AVAILABLE:
+        if not self.real_available:
             if self.mock_allowed:
                 known = json.loads(known_encodings_json) if known_encodings_json else {}
                 dets = [

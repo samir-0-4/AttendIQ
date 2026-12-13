@@ -31,6 +31,15 @@ public class InstitutionSettings {
     @Column(name = "late_window_minutes", nullable = false)
     private int lateWindowMinutes = 15;
 
+    @Column(name = "early_opening_minutes", nullable = false)
+    private int earlyOpeningMinutes = 15;
+
+    @Column(name = "auto_close_sessions", nullable = false)
+    private boolean autoCloseSessions;
+
+    @Column(name = "finalize_unmarked_as_absent", nullable = false)
+    private boolean finalizeUnmarkedAsAbsent;
+
     @Column(name = "qr_rotation_seconds", nullable = false)
     private int qrRotationSeconds = 30;
 
@@ -45,6 +54,9 @@ public class InstitutionSettings {
 
     @Column(name = "require_admin_mfa", nullable = false)
     private boolean requireAdminMfa = false;
+
+    @Column(name = "teacher_student_onboarding_enabled", nullable = false)
+    private boolean teacherStudentOnboardingEnabled;
 
     @Column(name = "allow_parent_excuse_view", nullable = false)
     private boolean allowParentExcuseView = false;
@@ -71,6 +83,12 @@ public class InstitutionSettings {
     public void setExcusedCountsAsPresent(boolean excusedCountsAsPresent) { this.excusedCountsAsPresent = excusedCountsAsPresent; }
     public int getLateWindowMinutes() { return lateWindowMinutes; }
     public void setLateWindowMinutes(int lateWindowMinutes) { this.lateWindowMinutes = lateWindowMinutes; }
+    public int getEarlyOpeningMinutes() { return earlyOpeningMinutes; }
+    public void setEarlyOpeningMinutes(int earlyOpeningMinutes) { this.earlyOpeningMinutes = earlyOpeningMinutes; }
+    public boolean isAutoCloseSessions() { return autoCloseSessions; }
+    public void setAutoCloseSessions(boolean autoCloseSessions) { this.autoCloseSessions = autoCloseSessions; }
+    public boolean isFinalizeUnmarkedAsAbsent() { return finalizeUnmarkedAsAbsent; }
+    public void setFinalizeUnmarkedAsAbsent(boolean value) { this.finalizeUnmarkedAsAbsent = value; }
     public int getQrRotationSeconds() { return qrRotationSeconds; }
     public void setQrRotationSeconds(int qrRotationSeconds) { this.qrRotationSeconds = qrRotationSeconds; }
     public int getMaxBiometricAttemptsPerSession() { return maxBiometricAttemptsPerSession; }
@@ -81,6 +99,8 @@ public class InstitutionSettings {
     public void setDocumentRetentionDays(int documentRetentionDays) { this.documentRetentionDays = documentRetentionDays; }
     public boolean isRequireAdminMfa() { return requireAdminMfa; }
     public void setRequireAdminMfa(boolean requireAdminMfa) { this.requireAdminMfa = requireAdminMfa; }
+    public boolean isTeacherStudentOnboardingEnabled() { return teacherStudentOnboardingEnabled; }
+    public void setTeacherStudentOnboardingEnabled(boolean enabled) { this.teacherStudentOnboardingEnabled = enabled; }
     public boolean isAllowParentExcuseView() { return allowParentExcuseView; }
     public void setAllowParentExcuseView(boolean allowParentExcuseView) { this.allowParentExcuseView = allowParentExcuseView; }
     public String getSmtpFromEmail() { return smtpFromEmail; }

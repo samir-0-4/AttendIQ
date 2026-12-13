@@ -7,7 +7,7 @@ import java.time.Instant;
 @Table(name = "verification_tokens")
 public class VerificationToken {
 
-    public enum TokenType { EMAIL_VERIFY, PASSWORD_RESET }
+    public enum TokenType { EMAIL_VERIFY, PASSWORD_RESET, ACCOUNT_ACTIVATION }
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

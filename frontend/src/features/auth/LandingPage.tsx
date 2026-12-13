@@ -233,7 +233,7 @@ export function LandingPage() {
           <div className="rounded-xl border border-slate-200 bg-slate-50 p-6 dark:border-slate-800 dark:bg-slate-950">
             <h3 className="text-sm font-semibold">Ready to modernize attendance operations?</h3>
             <p className="mt-1.5 text-xs text-slate-600 dark:text-slate-400">
-              Sign in with your campus account or register a new institution workspace in under a minute.
+              Create a workspace for your institution or sign in with the account your institution issued.
             </p>
             <div className="mt-5 flex flex-wrap gap-3">
               <Link

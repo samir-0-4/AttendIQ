@@ -3,6 +3,7 @@ import re
 import logging
 from PIL import Image
 
+from app.core.config import settings
 from app.schemas.models import DocumentAnalysisResponse
 
 logger = logging.getLogger(__name__)
@@ -42,16 +43,20 @@ def extract_text_from_document(file_bytes: bytes, filename: str, content_type: s
                 if page_text:
                     text_parts.append(page_text)
                 elif TESSERACT_AVAILABLE:
+                    if page.rect.width * page.rect.height * (180 / 72) ** 2 > settings.max_image_pixels:
+                        continue
                     pix = page.get_pixmap(dpi=180)
                     img = Image.open(io.BytesIO(pix.tobytes("png")))
-                    text_parts.append(pytesseract.image_to_string(img).strip())
+                    text_parts.append(pytesseract.image_to_string(img, timeout=5).strip())
         return "\n".join(p for p in text_parts if p), "pymupdf_tesseract_v1"
 
     if not TESSERACT_AVAILABLE:
         return "", "ocr_unavailable"
 
-    img = Image.open(io.BytesIO(file_bytes)).convert("RGB")
-    extracted = pytesseract.image_to_string(img).strip()
+    with Image.open(io.BytesIO(file_bytes)) as source:
+        if source.width * source.height > settings.max_image_pixels:
+            raise ValueError("Document image exceeds the pixel limit.")
+        extracted = pytesseract.image_to_string(source.convert("RGB"), timeout=5).strip()
     return extracted, "tesseract_ocr_v1"
 
 
@@ -68,6 +73,13 @@ def analyze_document(file_bytes: bytes, filename: str, content_type: str | None)
             extracted_dates=[],
             missing_info_flags=["OCR_EXTRACTION_FAILED"],
             model_version="error",
+        )
+
+    if model_version.endswith("_unavailable"):
+        return DocumentAnalysisResponse(
+            success=False, extracted_text="", summary="OCR is unavailable. Review the original document.",
+            suggested_category="OTHER", extracted_dates=[], missing_info_flags=["OCR_UNAVAILABLE"],
+            model_version=model_version,
         )
 
     lower = extracted_text.lower()

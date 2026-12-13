@@ -5,6 +5,7 @@ import { useAuth } from '../../hooks/useAuth';
 import { api, extractErrorMessage, unwrap } from '../../services/api';
 import { useAppStore } from '../../store/useAppStore';
 import { Button, Card, EmptyState, Input, PageHeader, Select, StatusBadge } from '../../components/ui/Primitives';
+import { SessionStatusDialog, type SessionTransition } from './SessionStatusDialog';
 import type { LectureSession, TimetableSlot } from '../../types/api';
 
 const DAYS = ['', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
@@ -15,6 +16,7 @@ export function TimetablePage() {
   const qc = useQueryClient();
   const [tab, setTab] = useState<'sessions' | 'weekly'>('sessions');
   const [showSlotForm, setShowSlotForm] = useState(false);
+  const [transition, setTransition] = useState<SessionTransition | null>(null);
 
   const [classSectionId, setClassSectionId] = useState('');
   const [subjectId, setSubjectId] = useState('');
@@ -103,10 +105,10 @@ export function TimetablePage() {
     }
   };
 
-  const updateSessionStatus = async (id: number, status: LectureSession['status']) => {
+  const openSession = async (id: number) => {
     try {
-      await api.patch(`/lecture-sessions/${id}/status`, { status });
-      addToast({ title: `Session ${status.toLowerCase()}`, variant: 'success' });
+      await api.patch(`/lecture-sessions/${id}/status`, { status: 'OPEN' });
+      addToast({ title: 'Session opened', variant: 'success' });
       qc.invalidateQueries({ queryKey: ['lecture-sessions'] });
     } catch (err) {
       addToast({ title: 'Update failed', description: extractErrorMessage(err), variant: 'error' });
@@ -119,7 +121,7 @@ export function TimetablePage() {
         title="Timetable & Lecture Sessions"
         description="View weekly recurring schedules and manage individual lecture sessions."
         actions={
-          canManage && (
+          isAdmin && (
             <>
               <Button variant="outline" onClick={handleGenerate}>
                 <CalendarDays className="h-4 w-4" /> Generate Next 14 Days
@@ -163,7 +165,7 @@ export function TimetablePage() {
               ))}
             </Select>
             <Select label="Day of Week" value={dayOfWeek} onChange={(e) => setDayOfWeek(Number(e.target.value))}>
-              {[1, 2, 3, 4, 5, 6].map((d) => (
+              {[1, 2, 3, 4, 5, 6, 7].map((d) => (
                 <option key={d} value={d}>{DAYS[d]}</option>
               ))}
             </Select>
@@ -190,7 +192,9 @@ export function TimetablePage() {
 
       {tab === 'sessions' ? (
         <Card className="overflow-hidden">
-          {sessionsQuery.data && sessionsQuery.data.length > 0 ? (
+          {sessionsQuery.isPending ? <p className="p-5 text-sm">Loading sessions…</p> : sessionsQuery.isError ? (
+            <p className="p-5 text-sm text-red-600" role="alert">{extractErrorMessage(sessionsQuery.error)}</p>
+          ) : sessionsQuery.data?.length ? (
             <div className="overflow-x-auto">
               <table className="w-full text-left text-sm">
                 <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase text-slate-500 dark:border-slate-800 dark:bg-slate-950">
@@ -221,18 +225,21 @@ export function TimetablePage() {
                         <td className="px-4 py-3 text-right">
                           <div className="inline-flex gap-1.5">
                             {s.status === 'SCHEDULED' && (
-                              <Button size="sm" onClick={() => updateSessionStatus(s.id, 'OPEN')}>
+                              <Button size="sm" onClick={() => openSession(s.id)}>
                                 <Play className="h-3.5 w-3.5" /> Open
                               </Button>
                             )}
                             {s.status === 'OPEN' && (
-                              <Button size="sm" variant="secondary" onClick={() => updateSessionStatus(s.id, 'CLOSED')}>
+                              <Button size="sm" variant="secondary" onClick={() => setTransition({ session: s, status: 'CLOSED' })}>
                                 <Square className="h-3.5 w-3.5" /> Close
                               </Button>
                             )}
+                            {isAdmin && s.status === 'CLOSED' && (
+                              <Button size="sm" variant="outline" onClick={() => setTransition({ session: s, status: 'OPEN' })}>Reopen</Button>
+                            )}
                             {s.status !== 'CANCELLED' && s.status !== 'CLOSED' && (
-                              <Button size="sm" variant="ghost" onClick={() => updateSessionStatus(s.id, 'CANCELLED')}>
-                                <XCircle className="h-3.5 w-3.5 text-red-600" />
+                              <Button size="sm" variant="ghost" onClick={() => setTransition({ session: s, status: 'CANCELLED' })}>
+                                <XCircle className="h-3.5 w-3.5 text-red-600" /> Cancel
                               </Button>
                             )}
                           </div>
@@ -270,6 +277,14 @@ export function TimetablePage() {
             </Card>
           ))}
         </div>
+      )}
+      {transition && (
+        <SessionStatusDialog transition={transition} onDismiss={() => setTransition(null)} onSuccess={() => {
+          setTransition(null);
+          addToast({ title: 'Session updated', variant: 'success' });
+          qc.invalidateQueries({ queryKey: ['lecture-sessions'] });
+          qc.invalidateQueries({ queryKey: ['attendance'] });
+        }} />
       )}
     </div>
   );

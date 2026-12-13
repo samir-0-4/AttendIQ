@@ -19,4 +19,6 @@ public interface TeacherRepository extends JpaRepository<Teacher, Long> {
     Page<Teacher> findByInstitutionId(Long institutionId, Pageable pageable);
 
     long countByInstitutionId(Long institutionId);
+
+    boolean existsByInstitutionIdAndEmployeeCodeIgnoreCaseAndIdNot(Long institutionId, String employeeCode, Long id);
 }

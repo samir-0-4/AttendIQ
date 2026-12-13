@@ -7,21 +7,31 @@ import { ToastContainer } from './components/ui/ToastContainer';
 import { ProtectedRoute } from './routes/ProtectedRoute';
 import { LandingPage } from './features/auth/LandingPage';
 import {
+  ActivateAccountPage,
   ForgotPasswordPage,
   LoginPage,
+  PublicPolicyPage,
   RegisterPage,
   ResetPasswordPage,
   SecuritySettingsPage,
+  TemporaryPasswordPage,
+  VerifyEmailPage,
 } from './features/auth/AuthPages';
 
 const AdminDashboard = lazy(() =>
   import('./features/admin/AdminPages').then((m) => ({ default: m.AdminDashboard })),
 );
-const AdminManagePage = lazy(() =>
-  import('./features/admin/AdminPages').then((m) => ({ default: m.AdminManagePage })),
-);
 const AdminSettingsPage = lazy(() =>
   import('./features/admin/AdminPages').then((m) => ({ default: m.AdminSettingsPage })),
+);
+const CampusSetupPage = lazy(() =>
+  import('./features/academic/AcademicPages').then((m) => ({ default: m.CampusSetupPage })),
+);
+const AcademicManagementPage = lazy(() =>
+  import('./features/academic/AcademicPages').then((m) => ({ default: m.AcademicManagementPage })),
+);
+const PeopleManagementPage = lazy(() =>
+  import('./features/people/PeopleManagementPage').then((m) => ({ default: m.PeopleManagementPage })),
 );
 const TeacherDashboard = lazy(() =>
   import('./features/teacher/TeacherPages').then((m) => ({ default: m.TeacherDashboard })),
@@ -89,6 +99,11 @@ export function App() {
               <Route path="/" element={<LandingPage />} />
               <Route path="/login" element={<LoginPage />} />
               <Route path="/register" element={<RegisterPage />} />
+              <Route path="/verify-email" element={<VerifyEmailPage />} />
+              <Route path="/activate-account" element={<ActivateAccountPage />} />
+              <Route path="/change-temporary-password" element={<TemporaryPasswordPage />} />
+              <Route path="/privacy" element={<PublicPolicyPage kind="privacy" />} />
+              <Route path="/terms" element={<PublicPolicyPage kind="terms" />} />
               <Route path="/forgot-password" element={<ForgotPasswordPage />} />
               <Route path="/reset-password" element={<ResetPasswordPage />} />
               <Route path="/calculator-public" element={<CalculatorPage publicMode />} />
@@ -109,13 +124,54 @@ export function App() {
                   }
                 />
                 <Route
-                  path="/admin/manage"
+                  path="/admin/setup"
                   element={
                     <ProtectedRoute allowedRoles={['ADMIN']}>
-                      <AdminManagePage />
+                      <CampusSetupPage />
                     </ProtectedRoute>
                   }
                 />
+                <Route
+                  path="/admin/academic/:module"
+                  element={
+                    <ProtectedRoute allowedRoles={['ADMIN']}>
+                      <AcademicManagementPage />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/admin/teachers"
+                  element={
+                    <ProtectedRoute allowedRoles={['ADMIN']}>
+                      <PeopleManagementPage kind="teachers" />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/admin/students"
+                  element={
+                    <ProtectedRoute allowedRoles={['ADMIN']}>
+                      <PeopleManagementPage kind="students" />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/admin/parents"
+                  element={
+                    <ProtectedRoute allowedRoles={['ADMIN']}>
+                      <PeopleManagementPage kind="parents" />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/admin/invitations"
+                  element={
+                    <ProtectedRoute allowedRoles={['ADMIN']}>
+                      <PeopleManagementPage kind="invitations" />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route path="/admin/manage" element={<Navigate to="/admin/teachers" replace />} />
                 <Route
                   path="/admin/settings"
                   element={
@@ -137,6 +193,14 @@ export function App() {
                   element={
                     <ProtectedRoute allowedRoles={['TEACHER', 'ADMIN']}>
                       <TeacherAttendancePage />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/teacher/student-management"
+                  element={
+                    <ProtectedRoute allowedRoles={['TEACHER', 'ADMIN']}>
+                      <PeopleManagementPage kind="students" />
                     </ProtectedRoute>
                   }
                 />

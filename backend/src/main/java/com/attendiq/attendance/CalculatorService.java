@@ -3,12 +3,15 @@ package com.attendiq.attendance;
 import com.attendiq.common.BusinessException;
 import org.springframework.stereotype.Service;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+
 @Service
 public class CalculatorService {
 
     public record CalculatorResult(
             int totalConducted,
-            int totalAttended,
+            double totalAttended,
             double requiredPercentage,
             int remainingScheduled,
             double currentPercentage,
@@ -20,58 +23,45 @@ public class CalculatorService {
             String summaryMessage
     ) {}
 
-    public CalculatorResult calculate(int totalConducted, int totalAttended, double requiredPercentage, int remainingScheduled) {
-        if (totalConducted < 0 || totalAttended < 0 || remainingScheduled < 0) {
+    public CalculatorResult calculate(int totalConducted, double totalAttended, double requiredPercentage, int remainingScheduled) {
+        if (totalConducted < 0 || !Double.isFinite(totalAttended) || totalAttended < 0 || remainingScheduled < 0) {
             throw new BusinessException("Lecture counts cannot be negative.");
         }
         if (totalAttended > totalConducted) {
             throw new BusinessException("Attended lectures cannot exceed conducted lectures.");
         }
-        if (requiredPercentage <= 0 || requiredPercentage > 100) {
+        if (!Double.isFinite(requiredPercentage) || requiredPercentage <= 0 || requiredPercentage > 100) {
             throw new BusinessException("Required percentage must be between 0 (exclusive) and 100.");
         }
 
-        double currentPct = totalConducted == 0
-                ? 100.0
-                : round2((totalAttended * 100.0) / totalConducted);
-        double target = requiredPercentage / 100.0;
-        double maxAchievable = (totalConducted + remainingScheduled) == 0
-                ? 100.0
-                : round2(((totalAttended + remainingScheduled) * 100.0) / (totalConducted + remainingScheduled));
-
-        boolean targetMet = totalConducted > 0 && currentPct >= requiredPercentage;
+        long maxConducted = (long) totalConducted + remainingScheduled;
+        double currentPct = AttendanceCalculation.percentage(totalAttended, totalConducted);
+        double maxAchievable = AttendanceCalculation.percentage(totalAttended + remainingScheduled, maxConducted);
+        BigDecimal credit = BigDecimal.valueOf(totalAttended);
+        BigDecimal target = BigDecimal.valueOf(requiredPercentage).movePointLeft(2);
+        BigDecimal gap = target.multiply(BigDecimal.valueOf(totalConducted)).subtract(credit);
+        boolean targetMet = totalConducted > 0 && gap.signum() <= 0;
 
         int consecutiveRequired;
-        if (target >= 1.0) {
-            // 100% target cannot be recovered if even 1 lecture was missed
-            consecutiveRequired = (totalAttended == totalConducted) ? 0 : Integer.MAX_VALUE;
+        if (gap.signum() <= 0) {
+            consecutiveRequired = 0;
+        } else if (target.compareTo(BigDecimal.ONE) == 0) {
+            consecutiveRequired = -1;
         } else {
-            double raw = (target * totalConducted - totalAttended) / (1.0 - target);
-            consecutiveRequired = Math.max(0, (int) Math.ceil(raw));
+            consecutiveRequired = gap.divide(BigDecimal.ONE.subtract(target), 0, RoundingMode.CEILING)
+                    .min(BigDecimal.valueOf(Integer.MAX_VALUE)).intValueExact();
         }
 
-        int maxMissable = 0;
-        if (target > 0 && totalConducted > 0 && currentPct >= requiredPercentage) {
-            double rawMiss = (totalAttended - target * totalConducted) / target;
-            maxMissable = Math.max(0, (int) Math.floor(rawMiss));
-            if (remainingScheduled > 0) {
-                maxMissable = Math.min(maxMissable, remainingScheduled);
-            }
-        }
-
-        boolean achievable;
-        if (target >= 1.0) {
-            achievable = totalAttended == totalConducted;
-        } else if (remainingScheduled == 0 && totalConducted > 0) {
-            achievable = currentPct >= requiredPercentage;
-        } else {
-            achievable = maxAchievable >= requiredPercentage;
-        }
+        int maxMissable = targetMet
+                ? gap.negate().divide(target, 0, RoundingMode.FLOOR).min(BigDecimal.valueOf(remainingScheduled)).intValueExact()
+                : 0;
+        boolean achievable = maxConducted > 0 && credit.add(BigDecimal.valueOf(remainingScheduled))
+                .compareTo(target.multiply(BigDecimal.valueOf(maxConducted))) >= 0;
 
         String summary;
         if (totalConducted == 0) {
             summary = "No lectures conducted yet. Attend upcoming classes to build your record.";
-        } else if (target >= 1.0 && totalAttended < totalConducted) {
+        } else if (consecutiveRequired < 0) {
             summary = "A 100% target cannot be reached mathematically after missing a lecture.";
         } else if (targetMet) {
             summary = "Target met (" + currentPct + "%). You can miss up to " + maxMissable
@@ -90,7 +80,7 @@ public class CalculatorService {
                 requiredPercentage,
                 remainingScheduled,
                 currentPct,
-                consecutiveRequired == Integer.MAX_VALUE ? -1 : consecutiveRequired,
+                consecutiveRequired,
                 maxMissable,
                 maxAchievable,
                 targetMet,
@@ -99,7 +89,4 @@ public class CalculatorService {
         );
     }
 
-    private static double round2(double v) {
-        return Math.round(v * 100.0) / 100.0;
-    }
 }

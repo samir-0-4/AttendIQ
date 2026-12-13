@@ -51,6 +51,12 @@ public class ExcuseController {
         return ApiResponse.ok("Clarification submitted", excuseService.respondClarification(id, req.clarification()));
     }
 
+    @PostMapping("/{id}/withdraw")
+    @PreAuthorize("hasRole('STUDENT')")
+    public ApiResponse<ExcuseService.ExcuseDto> withdraw(@PathVariable Long id) {
+        return ApiResponse.ok("Excuse request withdrawn", excuseService.withdraw(id));
+    }
+
     @GetMapping
     @PreAuthorize("hasAnyRole('ADMIN', 'TEACHER')")
     public ApiResponse<PageResponse<ExcuseService.ExcuseDto>> listForReview(

@@ -14,6 +14,7 @@ import com.attendiq.student.StudentRepository;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -21,6 +22,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
+import java.util.Locale;
 
 @RestController
 @RequestMapping("/api/v1/parents")
@@ -46,10 +48,11 @@ public class ParentController {
 
     public record ParentDto(Long id, Long userId, String fullName, String email, String occupation) {}
     public record ParentLinkDto(Long id, Long parentId, String parentName, String parentEmail, Long studentId, String studentName, String rollNumber, String relationship, boolean authorized, boolean studentConsent) {}
-    public record LinkParentStudentRequest(@NotNull Long parentId, @NotNull Long studentId, @NotBlank String relationship, boolean authorized) {}
+    public record LinkParentStudentRequest(@NotNull Long parentId, @NotNull Long studentId, @NotBlank @Size(max = 64) String relationship, boolean authorized) {}
 
     @GetMapping
     @PreAuthorize("hasRole('ADMIN')")
+    @Transactional(readOnly = true)
     public ApiResponse<PageResponse<ParentDto>> list(
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size
@@ -63,8 +66,12 @@ public class ParentController {
 
     @GetMapping("/links")
     @PreAuthorize("hasRole('ADMIN')")
-    public ApiResponse<List<ParentLinkDto>> listAllLinks() {
-        return ApiResponse.ok(linkRepository.findByInstitutionId(SecurityUtils.currentInstitutionId())
+    @Transactional(readOnly = true)
+    public ApiResponse<List<ParentLinkDto>> listAllLinks(@RequestParam Long parentId) {
+        Long institutionId = SecurityUtils.currentInstitutionId();
+        parentRepository.findByIdAndInstitutionId(parentId, institutionId)
+                .orElseThrow(() -> new ResourceNotFoundException("Parent not found"));
+        return ApiResponse.ok(linkRepository.findByInstitutionIdAndParentId(institutionId, parentId)
                 .stream().map(ParentController::toDto).toList());
     }
 
@@ -73,7 +80,7 @@ public class ParentController {
     @Transactional
     public ApiResponse<ParentLinkDto> linkParentStudent(@Valid @RequestBody LinkParentStudentRequest req) {
         Long instId = SecurityUtils.currentInstitutionId();
-        Institution inst = institutionRepository.findById(instId)
+        Institution inst = institutionRepository.lockById(instId)
                 .orElseThrow(() -> new ResourceNotFoundException("Institution not found"));
         Parent parent = parentRepository.findByIdAndInstitutionId(req.parentId(), instId)
                 .orElseThrow(() -> new ResourceNotFoundException("Parent not found"));
@@ -85,7 +92,11 @@ public class ParentController {
         link.setInstitution(inst);
         link.setParent(parent);
         link.setStudent(student);
-        link.setRelationship(req.relationship().trim().toUpperCase());
+        String relationship = req.relationship().trim().toUpperCase(Locale.ROOT);
+        if (!req.authorized() || (link.getId() != null && !relationship.equals(link.getRelationship()))) {
+            link.setConsentGrantedByStudent(false);
+        }
+        link.setRelationship(relationship);
         link.setAuthorized(req.authorized());
         link = linkRepository.save(link);
 
@@ -96,12 +107,28 @@ public class ParentController {
 
     @GetMapping("/my-students")
     @PreAuthorize("hasRole('PARENT')")
+    @Transactional(readOnly = true)
     public ApiResponse<List<ParentLinkDto>> myStudents() {
         var principal = SecurityUtils.currentUser();
         Parent parent = parentRepository.findByUserId(principal.getId())
                 .orElseThrow(() -> new ResourceNotFoundException("Parent profile not found"));
         return ApiResponse.ok(linkRepository.findByParentIdAndAuthorizedTrueAndConsentGrantedByStudentTrue(parent.getId())
-                .stream().map(ParentController::toDto).toList());
+                .stream().filter(link -> link.getInstitution().getId().equals(principal.getInstitutionId())
+                        && link.getStudent().getInstitution().getId().equals(principal.getInstitutionId()))
+                .map(ParentController::toDto).toList());
+    }
+
+    @GetMapping("/my-consent")
+    @PreAuthorize("hasRole('STUDENT')")
+    @Transactional(readOnly = true)
+    public ApiResponse<List<ParentLinkDto>> studentConsent() {
+        var principal = SecurityUtils.currentUser();
+        Student student = studentRepository.findByUserId(principal.getId())
+                .orElseThrow(() -> new ResourceNotFoundException("Student profile not found"));
+        return ApiResponse.ok(linkRepository.findByStudentId(student.getId()).stream()
+                .filter(link -> link.isAuthorized() && link.getInstitution().getId().equals(principal.getInstitutionId())
+                        && link.getParent().getInstitution().getId().equals(principal.getInstitutionId()))
+                .map(ParentController::toDto).toList());
     }
 
     @PutMapping("/my-consent/{linkId}")
@@ -111,9 +138,11 @@ public class ParentController {
         var principal = SecurityUtils.currentUser();
         Student student = studentRepository.findByUserId(principal.getId())
                 .orElseThrow(() -> new ResourceNotFoundException("Student profile not found"));
-        ParentStudentLink link = linkRepository.findById(linkId)
+        ParentStudentLink link = linkRepository.lockById(linkId)
                 .orElseThrow(() -> new ResourceNotFoundException("Link not found"));
-        if (!link.getStudent().getId().equals(student.getId())) {
+        if (!link.getInstitution().getId().equals(principal.getInstitutionId())
+                || !link.getParent().getInstitution().getId().equals(principal.getInstitutionId())
+                || !link.getStudent().getId().equals(student.getId()) || !link.isAuthorized()) {
             throw new ForbiddenException("Cannot modify consent for another student.");
         }
         link.setConsentGrantedByStudent(consent);

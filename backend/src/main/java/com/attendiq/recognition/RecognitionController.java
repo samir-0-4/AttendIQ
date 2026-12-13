@@ -1,6 +1,5 @@
 package com.attendiq.recognition;
 
-import com.attendiq.attendance.AttendanceMethod;
 import com.attendiq.attendance.AttendanceService;
 import com.attendiq.common.ApiResponse;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -9,6 +8,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
@@ -29,7 +29,9 @@ public class RecognitionController {
 
     public record ConsentRequest(Long studentId, boolean consented) {}
     public record ChallengeRequest(@NotNull Long lectureSessionId) {}
-    public record ConfirmClassRequest(@NotNull Long lectureSessionId, @NotEmpty List<Long> presentStudentIds, AttendanceMethod method) {}
+    public record ConfirmClassRequest(@NotNull Long lectureSessionId,
+                                      @NotEmpty @Size(max = 300) List<@NotNull Long> presentStudentIds,
+                                      @NotBlank @Size(max = 8192) String previewToken) {}
 
     @GetMapping("/ai-status")
     @PreAuthorize("hasAnyRole('ADMIN', 'TEACHER')")
@@ -38,7 +40,7 @@ public class RecognitionController {
     }
 
     @GetMapping("/consent")
-    @PreAuthorize("hasAnyRole('ADMIN', 'TEACHER', 'STUDENT')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'STUDENT')")
     public ApiResponse<RecognitionService.ConsentStatusDto> getConsent(@RequestParam(required = false) Long studentId) {
         return ApiResponse.ok(recognitionService.getMyConsentStatus(studentId));
     }
@@ -61,7 +63,7 @@ public class RecognitionController {
     }
 
     @PostMapping("/enroll")
-    @PreAuthorize("hasAnyRole('ADMIN', 'TEACHER', 'STUDENT')")
+    @PreAuthorize("hasRole('STUDENT')")
     public ApiResponse<RecognitionService.EnrollmentResultDto> enroll(
             @RequestParam(required = false) Long studentId,
             @RequestParam("images") List<MultipartFile> images
@@ -100,6 +102,6 @@ public class RecognitionController {
             @Valid @RequestBody ConfirmClassRequest req
     ) {
         return ApiResponse.ok("Confirmed recognized students as PRESENT",
-                recognitionService.confirmClassroomMatches(req.lectureSessionId(), req.presentStudentIds(), req.method()));
+                recognitionService.confirmClassroomMatches(req.lectureSessionId(), req.presentStudentIds(), req.previewToken()));
     }
 }

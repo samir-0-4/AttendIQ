@@ -8,4 +8,5 @@ public interface DepartmentRepository extends JpaRepository<Department, Long> {
     List<Department> findByInstitutionIdOrderByNameAsc(Long institutionId);
     Optional<Department> findByIdAndInstitutionId(Long id, Long institutionId);
     Optional<Department> findByInstitutionIdAndCodeIgnoreCase(Long institutionId, String code);
+    boolean existsByInstitutionIdAndArchivedFalse(Long institutionId);
 }

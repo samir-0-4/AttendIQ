@@ -29,6 +29,9 @@ public class LectureSession {
     @JoinColumn(name = "timetable_id")
     private Timetable timetable;
 
+    @Column(name = "generated_for_date", updatable = false)
+    private LocalDate generatedForDate;
+
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "class_section_id", nullable = false)
     private ClassSection classSection;
@@ -88,6 +91,7 @@ public class LectureSession {
     public void setInstitution(Institution institution) { this.institution = institution; }
     public Timetable getTimetable() { return timetable; }
     public void setTimetable(Timetable timetable) { this.timetable = timetable; }
+    public void setGeneratedForDate(LocalDate generatedForDate) { this.generatedForDate = generatedForDate; }
     public ClassSection getClassSection() { return classSection; }
     public void setClassSection(ClassSection classSection) { this.classSection = classSection; }
     public Subject getSubject() { return subject; }

@@ -8,14 +8,19 @@ import com.attendiq.common.*;
 import com.attendiq.institution.InstitutionSettings;
 import com.attendiq.institution.InstitutionSettingsRepository;
 import com.attendiq.notification.NotificationService;
+import com.attendiq.onboarding.TeacherStudentScope;
 import com.attendiq.recognition.AiClientService;
 import com.attendiq.security.Role;
 import com.attendiq.security.SecurityUtils;
+import com.attendiq.security.UserPrincipal;
 import com.attendiq.storage.StorageService;
 import com.attendiq.student.Student;
 import com.attendiq.student.StudentEnrollmentRepository;
 import com.attendiq.student.StudentRepository;
+import com.attendiq.teacher.Teacher;
+import com.attendiq.teacher.TeacherRepository;
 import com.attendiq.timetable.LectureSession;
+import com.attendiq.timetable.LectureSessionAccess;
 import com.attendiq.timetable.LectureSessionRepository;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.springframework.data.domain.Page;
@@ -26,16 +31,29 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.EnumSet;
 import java.util.List;
+import java.util.Set;
 
 @Service
 public class ExcuseService {
+
+    private static final Set<ExcuseRequest.ExcuseStatus> ACTIVE_EXCUSE_STATUSES = EnumSet.of(
+            ExcuseRequest.ExcuseStatus.PENDING,
+            ExcuseRequest.ExcuseStatus.UNDER_REVIEW,
+            ExcuseRequest.ExcuseStatus.CLARIFICATION_REQUIRED,
+            ExcuseRequest.ExcuseStatus.ON_HOLD,
+            ExcuseRequest.ExcuseStatus.APPROVED
+    );
 
     private final ExcuseRequestRepository excuseRepository;
     private final OcrResultRepository ocrRepository;
     private final StudentRepository studentRepository;
     private final StudentEnrollmentRepository enrollmentRepository;
     private final LectureSessionRepository sessionRepository;
+    private final LectureSessionAccess sessionAccess;
+    private final TeacherRepository teacherRepository;
+    private final TeacherStudentScope teacherScope;
     private final InstitutionSettingsRepository settingsRepository;
     private final StorageService storageService;
     private final AiClientService aiClientService;
@@ -48,6 +66,9 @@ public class ExcuseService {
                          StudentRepository studentRepository,
                          StudentEnrollmentRepository enrollmentRepository,
                          LectureSessionRepository sessionRepository,
+                         LectureSessionAccess sessionAccess,
+                         TeacherRepository teacherRepository,
+                         TeacherStudentScope teacherScope,
                          InstitutionSettingsRepository settingsRepository,
                          StorageService storageService,
                          AiClientService aiClientService,
@@ -59,6 +80,9 @@ public class ExcuseService {
         this.studentRepository = studentRepository;
         this.enrollmentRepository = enrollmentRepository;
         this.sessionRepository = sessionRepository;
+        this.sessionAccess = sessionAccess;
+        this.teacherRepository = teacherRepository;
+        this.teacherScope = teacherScope;
         this.settingsRepository = settingsRepository;
         this.storageService = storageService;
         this.aiClientService = aiClientService;
@@ -98,6 +122,17 @@ public class ExcuseService {
         if (lectureSessionId != null) {
             session = sessionRepository.findWithDetailsByIdAndInstitutionId(lectureSessionId, principal.getInstitutionId())
                     .orElseThrow(() -> new ResourceNotFoundException("Lecture session not found"));
+            if (session.getStatus() == LectureSession.SessionStatus.CANCELLED) {
+                throw new BusinessException("Cancelled lecture sessions do not require an excuse request.");
+            }
+            if (!enrollmentRepository.isEnrolledOn(principal.getInstitutionId(), student.getId(),
+                    session.getClassSection().getId(), session.getSessionDate())) {
+                throw new ForbiddenException("You are not enrolled in this lecture session.");
+            }
+            if (excuseRepository.existsByStudentIdAndLectureSessionIdAndStatusIn(
+                    student.getId(), lectureSessionId, ACTIVE_EXCUSE_STATUSES)) {
+                throw new ConflictException("An active or approved excuse request already exists for this lecture session.");
+            }
         }
 
         InstitutionSettings settings = settingsRepository.findByInstitutionId(principal.getInstitutionId())
@@ -165,12 +200,44 @@ public class ExcuseService {
 
     @Transactional(readOnly = true)
     public PageResponse<ExcuseDto> listForReview(ExcuseRequest.ExcuseStatus status, int page, int size) {
-        Long instId = SecurityUtils.currentInstitutionId();
+        var principal = SecurityUtils.currentUser();
+        Long instId = principal.getInstitutionId();
         PageRequest pageable = PageRequest.of(Math.max(0, page), Math.min(100, Math.max(1, size)));
+        if (principal.getRole() == Role.TEACHER) {
+            Teacher teacher = teacherRepository.findByUserId(principal.getId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Teacher profile not found"));
+            List<Long> sectionIds = teacherScope.assignedSectionIds(principal, false);
+            List<Long> safeSectionIds = sectionIds.isEmpty() ? List.of(-1L) : sectionIds;
+            Page<ExcuseRequest> result = excuseRepository.findTeacherScoped(
+                    instId, teacher.getId(), safeSectionIds, status, pageable);
+            return PageResponse.from(result.map(this::toDto));
+        }
         Page<ExcuseRequest> result = status != null
                 ? excuseRepository.findByInstitutionIdAndStatusOrderByCreatedAtDesc(instId, status, pageable)
                 : excuseRepository.findByInstitutionIdOrderByCreatedAtDesc(instId, pageable);
         return PageResponse.from(result.map(this::toDto));
+    }
+
+    @Transactional
+    public ExcuseDto withdraw(Long excuseId) {
+        var principal = SecurityUtils.currentUser();
+        Student student = studentRepository.findByUserId(principal.getId())
+                .orElseThrow(() -> new ResourceNotFoundException("Student profile not found"));
+        ExcuseRequest req = excuseRepository.findByIdAndInstitutionId(excuseId, principal.getInstitutionId())
+                .orElseThrow(() -> new ResourceNotFoundException("Excuse request not found"));
+        if (!req.getStudent().getId().equals(student.getId())) {
+            throw new ForbiddenException("Cannot withdraw another student's excuse request.");
+        }
+        if (req.getStatus() != ExcuseRequest.ExcuseStatus.PENDING
+                && req.getStatus() != ExcuseRequest.ExcuseStatus.CLARIFICATION_REQUIRED
+                && req.getStatus() != ExcuseRequest.ExcuseStatus.ON_HOLD) {
+            throw new BusinessException("Only pending or open excuse requests can be withdrawn.");
+        }
+        req.setStatus(ExcuseRequest.ExcuseStatus.WITHDRAWN);
+        req = excuseRepository.save(req);
+        auditService.log("EXCUSE_WITHDRAWN", "EXCUSE_REQUEST", String.valueOf(req.getId()), "SUCCESS",
+                "Student withdrew request");
+        return toDto(req);
     }
 
     @Transactional
@@ -199,8 +266,17 @@ public class ExcuseService {
         if (principal.getRole() == Role.STUDENT || principal.getRole() == Role.PARENT) {
             throw new ForbiddenException("Only teachers or admins may review excuse requests.");
         }
+        if (newStatus == ExcuseRequest.ExcuseStatus.WITHDRAWN) {
+            throw new BusinessException("Review decisions cannot mark a request as withdrawn.");
+        }
         ExcuseRequest req = excuseRepository.findByIdAndInstitutionId(excuseId, principal.getInstitutionId())
                 .orElseThrow(() -> new ResourceNotFoundException("Excuse request not found"));
+        if (principal.getRole() == Role.TEACHER && !canTeacherAccessExcuse(principal, req)) {
+            throw new ForbiddenException("Excuse request is outside your assigned sections or lectures.");
+        }
+        if (req.getStatus() == ExcuseRequest.ExcuseStatus.WITHDRAWN) {
+            throw new BusinessException("This excuse request was already withdrawn by the student.");
+        }
 
         req.setStatus(newStatus);
         req.setTeacherComment(comment);
@@ -216,12 +292,33 @@ public class ExcuseService {
                 "Excuse Request " + newStatus.name(),
                 "Your excuse request (#" + req.getId() + ") status is now " + newStatus.name()
                         + (comment != null && !comment.isBlank() ? ": " + comment : ""),
-                "/student/excuses",
+                "/excuses",
                 "EXCUSE:" + req.getId() + ":" + newStatus.name());
 
         auditService.log("EXCUSE_" + newStatus.name(), "EXCUSE_REQUEST", String.valueOf(req.getId()), "SUCCESS",
                 comment != null ? comment : "Reviewed");
         return toDto(req);
+    }
+
+    @Transactional(readOnly = true)
+    public boolean canTeacherAccessExcuse(UserPrincipal principal, ExcuseRequest req) {
+        if (req.getLectureSession() != null && sessionAccess.canManageAsTeacher(req.getLectureSession())) {
+            return true;
+        }
+        List<Long> sectionIds = teacherScope.assignedSectionIds(principal, false);
+        if (sectionIds.isEmpty()) {
+            return false;
+        }
+        return enrollmentRepository.findByStudentIdAndStatus(req.getStudent().getId(), "ACTIVE")
+                .stream()
+                .anyMatch(e -> sectionIds.contains(e.getClassSection().getId()));
+    }
+
+    @Transactional(readOnly = true)
+    public boolean canTeacherAccessAttachment(UserPrincipal principal, Long attachmentId) {
+        return excuseRepository.findByAttachmentIdAndInstitutionId(attachmentId, principal.getInstitutionId())
+                .map(req -> canTeacherAccessExcuse(principal, req))
+                .orElse(false);
     }
 
     private void applyExcusedAttendance(ExcuseRequest req) {
@@ -234,7 +331,7 @@ public class ExcuseService {
                     null,
                     "Excuse #" + req.getId() + " approved",
                     null,
-                    true
+                    false
             );
             return;
         }

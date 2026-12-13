@@ -1,6 +1,7 @@
 package com.attendiq.department;
 
 import com.attendiq.institution.Institution;
+import com.attendiq.course.Course;
 import jakarta.persistence.*;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -8,6 +9,13 @@ import java.time.LocalDate;
 @Entity
 @Table(name = "semesters")
 public class Semester {
+
+    @Column(nullable = false)
+    private boolean archived = false;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "course_id")
+    private Course course;
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -55,4 +63,8 @@ public class Semester {
     public void setEndDate(LocalDate endDate) { this.endDate = endDate; }
     public boolean isCurrent() { return current; }
     public void setCurrent(boolean current) { this.current = current; }
+    public boolean isArchived() { return archived; }
+    public void setArchived(boolean archived) { this.archived = archived; }
+    public Course getCourse() { return course; }
+    public void setCourse(Course course) { this.course = course; }
 }

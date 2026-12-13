@@ -25,6 +25,9 @@ export interface UserProfile {
   role: Role;
   emailVerified: boolean;
   mfaEnabled: boolean;
+  mustChangePassword?: boolean;
+  campusSetupCompleted?: boolean;
+  demoMode?: boolean;
   studentId: number | null;
   teacherId: number | null;
   parentId: number | null;
@@ -45,7 +48,8 @@ export type AttendanceMethod =
   | 'FACE_REALTIME'
   | 'QR'
   | 'EXCUSE_APPROVED'
-  | 'CORRECTION';
+  | 'CORRECTION'
+  | 'SESSION_FINALIZATION';
 
 export interface LectureSession {
   id: number;
@@ -66,6 +70,7 @@ export interface LectureSession {
   topic: string | null;
   openedAt: string | null;
   closedAt: string | null;
+  checkInAvailable: boolean;
 }
 
 export interface TimetableSlot {
@@ -116,6 +121,8 @@ export interface SubjectSummary {
   percentage: number;
   requiredPercentage: number;
   belowThreshold: boolean;
+  weightedAttended: number;
+  remainingLectures: number;
 }
 
 export interface StudentAttendanceSummary {
@@ -131,6 +138,11 @@ export interface StudentAttendanceSummary {
   requiredPercentage: number;
   belowThreshold: boolean;
   subjects: SubjectSummary[];
+  weightedAttended: number;
+  remainingLectures: number;
+  academicPlacement: { department: string; program: string | null; semester: string | null;
+    section: string; academicYear: string | null } | null;
+  semesterOptions: { id: number; name: string; academicYear: string }[];
 }
 
 export interface CalculatorResult {
@@ -181,7 +193,7 @@ export interface ExcuseRequest {
   explanation: string;
   attachmentId: number | null;
   attachmentName: string | null;
-  status: 'PENDING' | 'UNDER_REVIEW' | 'APPROVED' | 'REJECTED' | 'ON_HOLD' | 'CLARIFICATION_REQUIRED';
+  status: 'PENDING' | 'UNDER_REVIEW' | 'APPROVED' | 'REJECTED' | 'ON_HOLD' | 'CLARIFICATION_REQUIRED' | 'WITHDRAWN';
   teacherComment: string | null;
   studentClarification: string | null;
   ocr: {

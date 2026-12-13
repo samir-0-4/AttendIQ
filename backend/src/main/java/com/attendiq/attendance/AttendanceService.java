@@ -2,6 +2,9 @@ package com.attendiq.attendance;
 
 import com.attendiq.audit.AuditService;
 import com.attendiq.common.*;
+import com.attendiq.course.Subject;
+import com.attendiq.department.Semester;
+import com.attendiq.institution.InstitutionRepository;
 import com.attendiq.institution.InstitutionSettings;
 import com.attendiq.institution.InstitutionSettingsRepository;
 import com.attendiq.notification.Holiday;
@@ -11,19 +14,23 @@ import com.attendiq.parent.ParentStudentLinkRepository;
 import com.attendiq.security.Role;
 import com.attendiq.security.SecurityUtils;
 import com.attendiq.student.Student;
+import com.attendiq.student.StudentEnrollment;
 import com.attendiq.student.StudentEnrollmentRepository;
 import com.attendiq.student.StudentRepository;
 import com.attendiq.timetable.LectureSession;
+import com.attendiq.timetable.LectureSessionAccess;
 import com.attendiq.timetable.LectureSessionRepository;
-import org.apache.poi.ss.usermodel.*;
-import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import com.attendiq.teacher.TeacherAssignmentRepository;
+import com.attendiq.teacher.TeacherRepository;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.multipart.MultipartFile;
 
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -39,6 +46,10 @@ public class AttendanceService {
     private final ParentStudentLinkRepository parentLinkRepository;
     private final NotificationService notificationService;
     private final AuditService auditService;
+    private final LectureSessionAccess access;
+    private final TeacherRepository teacherRepository;
+    private final TeacherAssignmentRepository assignments;
+    private final InstitutionRepository institutions;
 
     public AttendanceService(AttendanceRecordRepository attendanceRepository,
                              LectureSessionRepository sessionRepository,
@@ -48,7 +59,9 @@ public class AttendanceService {
                              HolidayRepository holidayRepository,
                              ParentStudentLinkRepository parentLinkRepository,
                              NotificationService notificationService,
-                             AuditService auditService) {
+                             AuditService auditService, LectureSessionAccess access,
+                             TeacherRepository teacherRepository, TeacherAssignmentRepository assignments,
+                             InstitutionRepository institutions) {
         this.attendanceRepository = attendanceRepository;
         this.sessionRepository = sessionRepository;
         this.studentRepository = studentRepository;
@@ -58,6 +71,10 @@ public class AttendanceService {
         this.parentLinkRepository = parentLinkRepository;
         this.notificationService = notificationService;
         this.auditService = auditService;
+        this.access = access;
+        this.teacherRepository = teacherRepository;
+        this.assignments = assignments;
+        this.institutions = institutions;
     }
 
     public record AttendanceRecordDto(
@@ -67,20 +84,27 @@ public class AttendanceService {
             String remarks, Instant markedAt
     ) {}
 
-    public record BulkMarkItem(Long studentId, AttendanceStatus status, String remarks) {}
+    public record BulkMarkItem(@NotNull Long studentId, @NotNull AttendanceStatus status, @Size(max = 500) String remarks) {}
 
     public record SubjectSummaryDto(
             Long subjectId, String subjectCode, String subjectName,
             int totalLectures, int presentCount, int lateCount, int excusedCount, int absentCount,
-            double percentage, double requiredPercentage, boolean belowThreshold
+            double percentage, double requiredPercentage, boolean belowThreshold,
+            double weightedAttended, int remainingLectures
     ) {}
 
     public record StudentAttendanceSummaryDto(
             Long studentId, String studentName, String rollNumber,
             int totalLectures, int presentCount, int lateCount, int excusedCount, int absentCount,
             double overallPercentage, double requiredPercentage, boolean belowThreshold,
-            List<SubjectSummaryDto> subjects
+            List<SubjectSummaryDto> subjects, double weightedAttended, int remainingLectures,
+            AcademicPlacementDto academicPlacement, List<SemesterOptionDto> semesterOptions
     ) {}
+
+    public record AcademicPlacementDto(String department, String program, String semester, String section,
+                                       String academicYear) {}
+
+    public record SemesterOptionDto(Long id, String name, String academicYear) {}
 
     @Transactional
     public AttendanceRecordDto markSingle(Long sessionId, Long studentId, AttendanceStatus status,
@@ -88,50 +112,66 @@ public class AttendanceService {
                                           String remarks, String idempotencyKey, boolean allowOverridePresent) {
         var principal = SecurityUtils.currentUser();
         Long instId = principal.getInstitutionId();
+        if (status == null || status == AttendanceStatus.NOT_MARKED) {
+            throw new BusinessException("Choose a valid attendance status.");
+        }
+        if (idempotencyKey != null && idempotencyKey.length() > 128) {
+            throw new BusinessException("The idempotency key must contain at most 128 characters.");
+        }
+        LectureSession session = access.lockSession(sessionId, instId);
+        Student student = studentRepository.findByIdAndInstitutionId(studentId, instId)
+                .orElseThrow(() -> new ResourceNotFoundException("Student not found"));
+
+        if (method == AttendanceMethod.QR || method == AttendanceMethod.FACE_LIVE) {
+            access.requireStudentCheckIn(session, student);
+            if (status != AttendanceStatus.PRESENT && status != AttendanceStatus.LATE) {
+                throw new BusinessException("Invalid check-in status.");
+            }
+        } else {
+            access.requireStaff(session);
+            if (method == AttendanceMethod.CORRECTION || method == AttendanceMethod.EXCUSE_APPROVED) {
+                if (!access.isFinalized(session)) {
+                    throw new BusinessException("Only finalized lectures can be amended through a correction or excuse.");
+                }
+            } else if (session.getStatus() != LectureSession.SessionStatus.OPEN || access.isHoliday(session)) {
+                throw new BusinessException("Open the lecture before marking attendance.");
+            }
+        }
+        if (!enrollmentRepository.isEnrolledOn(instId, studentId,
+                session.getClassSection().getId(), session.getSessionDate())) {
+            throw new BusinessException("Student was not enrolled in this lecture.");
+        }
 
         if (idempotencyKey != null && !idempotencyKey.isBlank()) {
             var existingByKey = attendanceRepository.findByInstitutionIdAndIdempotencyKey(instId, idempotencyKey);
             if (existingByKey.isPresent()) {
-                return toDto(existingByKey.get());
+                var prior = existingByKey.get();
+                if (!prior.getLectureSession().getId().equals(sessionId) || !prior.getStudent().getId().equals(studentId)
+                        || !Objects.equals(prior.getMarkedByUserId(), principal.getId())
+                        || prior.getMethod() != method || prior.getStatus() != status) {
+                    throw new ConflictException("This idempotency key has already been used for another attendance change.");
+                }
+                return toDto(prior);
             }
-        }
-
-        LectureSession session = sessionRepository.findWithDetailsByIdAndInstitutionId(sessionId, instId)
-                .orElseThrow(() -> new ResourceNotFoundException("Lecture session not found"));
-        if (session.getStatus() == LectureSession.SessionStatus.CANCELLED) {
-            throw new BusinessException("Cannot mark attendance for a cancelled lecture session.");
-        }
-
-        if (principal.getRole() == Role.TEACHER
-                && !session.getTeacher().getUser().getId().equals(principal.getId())) {
-            throw new ForbiddenException("Teachers may only mark attendance for their own lecture sessions.");
-        }
-
-        Student student = studentRepository.findByIdAndInstitutionId(studentId, instId)
-                .orElseThrow(() -> new ResourceNotFoundException("Student not found"));
-
-        if (!enrollmentRepository.existsByStudentIdAndClassSectionIdAndStatus(
-                student.getId(), session.getClassSection().getId(), "ACTIVE")) {
-            throw new BusinessException("Student is not enrolled in class section " + session.getClassSection().getName());
         }
 
         AttendanceRecord record = attendanceRepository.findByLectureSessionIdAndStudentId(sessionId, studentId)
                 .orElse(null);
 
         if (record != null) {
-            // PRESENT protection rule
-            if (record.getStatus() == AttendanceStatus.PRESENT && status == AttendanceStatus.ABSENT) {
-                boolean isAutomated = method == AttendanceMethod.FACE_CLASSROOM_PHOTO
-                        || method == AttendanceMethod.FACE_REALTIME
-                        || method == AttendanceMethod.EXCEL;
-                if (isAutomated || !allowOverridePresent) {
-                    auditService.log("ATTENDANCE_PRESENT_PROTECTED", "ATTENDANCE", String.valueOf(record.getId()),
-                            "SKIPPED", "Preserved existing PRESENT record against " + method);
-                    return toDto(record);
-                }
-                if (remarks == null || remarks.isBlank()) {
-                    throw new BusinessException("A reason is required to override an existing PRESENT attendance record.");
-                }
+            AttendanceStatus existingStatus = record.getStatus();
+            if (existingStatus == status) return toDto(record);
+            if (existingStatus == AttendanceStatus.PRESENT
+                    && (method == AttendanceMethod.EXCUSE_APPROVED || !allowOverridePresent)) {
+                return toDto(record);
+            }
+            boolean selfCheckIn = method == AttendanceMethod.QR || method == AttendanceMethod.FACE_LIVE;
+            if (existingStatus != AttendanceStatus.NOT_MARKED && (selfCheckIn || method == AttendanceMethod.EXCEL)) {
+                return toDto(record);
+            }
+            if (existingStatus != AttendanceStatus.NOT_MARKED
+                    && (!allowOverridePresent || remarks == null || remarks.isBlank())) {
+                throw new BusinessException("Confirm the change and provide a reason to revise existing attendance.");
             }
             record.setStatus(status);
             record.setMethod(method);
@@ -168,70 +208,13 @@ public class AttendanceService {
 
     @Transactional
     public List<AttendanceRecordDto> markBulk(Long sessionId, List<BulkMarkItem> items, AttendanceMethod method, boolean allowOverride) {
+        Set<Long> submitted = new HashSet<>();
         List<AttendanceRecordDto> results = new ArrayList<>();
         for (BulkMarkItem item : items) {
+            if (!submitted.add(item.studentId())) throw new BusinessException("A student appears more than once in this submission.");
             results.add(markSingle(sessionId, item.studentId(), item.status(), method, null, item.remarks(), null, allowOverride));
         }
         return results;
-    }
-
-    @Transactional
-    public Map<String, Object> importExcel(Long sessionId, MultipartFile file) throws Exception {
-        var principal = SecurityUtils.currentUser();
-        Long instId = principal.getInstitutionId();
-        LectureSession session = sessionRepository.findWithDetailsByIdAndInstitutionId(sessionId, instId)
-                .orElseThrow(() -> new ResourceNotFoundException("Lecture session not found"));
-
-        if (principal.getRole() == Role.TEACHER && !session.getTeacher().getUser().getId().equals(principal.getId())) {
-            throw new ForbiddenException("Teachers may only upload attendance for their own lecture sessions.");
-        }
-
-        String filename = file.getOriginalFilename() != null ? file.getOriginalFilename().toLowerCase() : "";
-        if (!filename.endsWith(".xlsx")) {
-            throw new BusinessException("Please upload a valid .xlsx Excel workbook.");
-        }
-
-        Map<String, Student> byRoll = new HashMap<>();
-        Map<String, Student> byEmail = new HashMap<>();
-        for (var enr : enrollmentRepository.findByClassSectionIdAndStatus(session.getClassSection().getId(), "ACTIVE")) {
-            Student st = enr.getStudent();
-            byRoll.put(st.getRollNumber().toLowerCase(), st);
-            byEmail.put(st.getUser().getEmail().toLowerCase(), st);
-        }
-
-        int processed = 0;
-        int skipped = 0;
-        try (Workbook wb = new XSSFWorkbook(file.getInputStream())) {
-            DataFormatter fmt = new DataFormatter();
-            Sheet sheet = wb.getSheetAt(0);
-            boolean header = true;
-            for (Row row : sheet) {
-                if (header) { header = false; continue; }
-                String identifier = fmt.formatCellValue(row.getCell(0)).trim().toLowerCase();
-                String statusRaw = fmt.formatCellValue(row.getCell(1)).trim().toUpperCase();
-                String remarks = fmt.formatCellValue(row.getCell(2)).trim();
-                if (identifier.isEmpty() || statusRaw.isEmpty()) {
-                    skipped++;
-                    continue;
-                }
-                Student st = byRoll.getOrDefault(identifier, byEmail.get(identifier));
-                if (st == null) {
-                    skipped++;
-                    continue;
-                }
-                AttendanceStatus status;
-                try {
-                    status = AttendanceStatus.valueOf(statusRaw);
-                } catch (IllegalArgumentException ex) {
-                    skipped++;
-                    continue;
-                }
-                markSingle(sessionId, st.getId(), status, AttendanceMethod.EXCEL, null,
-                        remarks.isEmpty() ? "Excel import" : remarks, null, false);
-                processed++;
-            }
-        }
-        return Map.of("processed", processed, "skipped", skipped);
     }
 
     @Transactional(readOnly = true)
@@ -239,14 +222,13 @@ public class AttendanceService {
         var principal = SecurityUtils.currentUser();
         LectureSession session = sessionRepository.findWithDetailsByIdAndInstitutionId(sessionId, principal.getInstitutionId())
                 .orElseThrow(() -> new ResourceNotFoundException("Lecture session not found"));
-        if (principal.getRole() == Role.TEACHER && !session.getTeacher().getUser().getId().equals(principal.getId())) {
-            throw new ForbiddenException("Access denied to another teacher's session.");
-        }
+        access.requireStaff(session);
 
         Map<Long, AttendanceRecord> existingMap = attendanceRepository.findByLectureSessionId(sessionId).stream()
                 .collect(Collectors.toMap(r -> r.getStudent().getId(), r -> r));
 
-        return enrollmentRepository.findByClassSectionIdAndStatus(session.getClassSection().getId(), "ACTIVE")
+        return enrollmentRepository.findEffectiveRoster(principal.getInstitutionId(),
+                        session.getClassSection().getId(), session.getSessionDate())
                 .stream()
                 .map(enr -> {
                     Student st = enr.getStudent();
@@ -265,99 +247,216 @@ public class AttendanceService {
 
     @Transactional(readOnly = true)
     public List<AttendanceRecordDto> getStudentHistory(Long studentId) {
-        var principal = SecurityUtils.currentUser();
-        Student student = studentRepository.findByIdAndInstitutionId(studentId, principal.getInstitutionId())
-                .orElseThrow(() -> new ResourceNotFoundException("Student not found"));
-        enforceStudentReadAccess(principal.getRole(), principal.getId(), student);
-        return attendanceRepository.findByStudentIdOrderByLectureSessionSessionDateDescLectureSessionStartTimeDesc(studentId)
-                .stream().map(AttendanceService::toDto).toList();
+        return getStudentHistory(studentId, null);
+    }
+
+    @Transactional(readOnly = true)
+    public List<AttendanceRecordDto> getStudentHistory(Long studentId, Long semesterId) {
+        Student student = requireVisibleStudent(studentId);
+        boolean parentView = SecurityUtils.currentUser().getRole() == Role.PARENT;
+        Set<LocalDate> holidays = holidayDates(student.getInstitution().getId());
+        LocalDate today = LocalDate.now(ZoneId.of(student.getInstitution().getTimezone()));
+        return visibleRecords(student).stream()
+                .filter(record -> !parentView || AttendanceCalculation.isConductedRecord(record, today, holidays))
+                .filter(record -> matchesSemester(record.getLectureSession(), semesterId))
+                .map(record -> toDto(record, parentView)).toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<AttendanceRecordDto> getStudentConductedHistory(Long studentId) {
+        Student student = requireVisibleStudent(studentId);
+        Set<LocalDate> holidays = holidayDates(student.getInstitution().getId());
+        LocalDate today = LocalDate.now(ZoneId.of(student.getInstitution().getTimezone()));
+        boolean parentView = SecurityUtils.currentUser().getRole() == Role.PARENT;
+        return visibleRecords(student).stream()
+                .filter(record -> AttendanceCalculation.isConductedRecord(record, today, holidays))
+                .map(record -> toDto(record, parentView)).toList();
+    }
+
+    public LocalDate institutionToday(Long institutionId) {
+        return LocalDate.now(ZoneId.of(institutions.findById(institutionId)
+                .orElseThrow(() -> new ResourceNotFoundException("Institution not found")).getTimezone()));
+    }
+
+    @Transactional(readOnly = true)
+    public List<AttendanceRecord> conductedRecords(LocalDate start, LocalDate end) {
+        Long institutionId = SecurityUtils.currentInstitutionId();
+        LocalDate today = institutionToday(institutionId);
+        LocalDate firstDate = start == null ? today.minusDays(29) : start;
+        LocalDate lastDate = end == null ? today : end;
+        if (firstDate.isAfter(lastDate)) throw new BusinessException("Start date must be on or before the end date.");
+        Set<LocalDate> holidays = holidayDates(institutionId);
+        return attendanceRepository.findByInstitutionIdAndLectureSessionSessionDateBetween(institutionId, firstDate, lastDate)
+                .stream().filter(record -> AttendanceCalculation.isConductedRecord(record, today, holidays))
+                .filter(record -> canViewStudentSession(record.getLectureSession()))
+                .toList();
     }
 
     @Transactional(readOnly = true)
     public StudentAttendanceSummaryDto getStudentSummary(Long studentId) {
-        var principal = SecurityUtils.currentUser();
-        Student student = studentRepository.findByIdAndInstitutionId(studentId, principal.getInstitutionId())
-                .orElseThrow(() -> new ResourceNotFoundException("Student not found"));
-        enforceStudentReadAccess(principal.getRole(), principal.getId(), student);
-        return computeSummaryForStudent(student);
+        return getStudentSummary(studentId, null);
     }
 
-    public StudentAttendanceSummaryDto computeSummaryForStudent(Student student) {
-        Long instId = student.getInstitution().getId();
-        InstitutionSettings settings = settingsRepository.findByInstitutionId(instId).orElseGet(InstitutionSettings::new);
-        Set<LocalDate> holidayDates = holidayRepository.findByInstitutionIdOrderByHolidayDateDesc(instId)
-                .stream().map(Holiday::getHolidayDate).collect(Collectors.toSet());
-
-        List<AttendanceRecord> validRecords = attendanceRepository
-                .findByStudentIdOrderByLectureSessionSessionDateDescLectureSessionStartTimeDesc(student.getId())
-                .stream()
-                .filter(r -> r.getLectureSession().getStatus() != LectureSession.SessionStatus.CANCELLED)
-                .filter(r -> !holidayDates.contains(r.getLectureSession().getSessionDate()))
-                .filter(r -> r.getStatus() != AttendanceStatus.NOT_MARKED)
+    @Transactional(readOnly = true)
+    public StudentAttendanceSummaryDto getStudentSummary(Long studentId, Long semesterId) {
+        Student student = requireVisibleStudent(studentId);
+        Long institutionId = student.getInstitution().getId();
+        LocalDate today = LocalDate.now(ZoneId.of(student.getInstitution().getTimezone()));
+        var settings = settingsRepository.findByInstitutionId(institutionId).orElseGet(InstitutionSettings::new);
+        Set<LocalDate> holidays = holidayDates(institutionId);
+        var enrollments = enrollmentRepository.findByStudentIdAndInstitutionId(studentId, institutionId);
+        var records = visibleRecords(student, enrollments).stream()
+                .filter(record -> AttendanceCalculation.isConductedRecord(record, today, holidays))
+                .filter(record -> matchesSemester(record.getLectureSession(), semesterId))
                 .toList();
 
-        double reqPct = settings.getRequiredAttendancePercentage().doubleValue();
-        Map<Long, List<AttendanceRecord>> bySubject = validRecords.stream()
-                .collect(Collectors.groupingBy(r -> r.getLectureSession().getSubject().getId()));
+        List<Long> sectionIds = enrollments.stream().filter(e -> e.getStatus().equals("ACTIVE"))
+                .map(e -> e.getClassSection().getId()).distinct().toList();
+        var upcoming = sectionIds.isEmpty() ? List.<LectureSession>of()
+                : sessionRepository.findByInstitutionIdAndClassSectionIdInAndSessionDateGreaterThanEqualAndStatusIn(
+                        institutionId, sectionIds, today, List.of(LectureSession.SessionStatus.SCHEDULED,
+                                LectureSession.SessionStatus.RESCHEDULED, LectureSession.SessionStatus.OPEN))
+                .stream()
+                .filter(session -> access.endsAt(session).isAfter(Instant.now()))
+                .filter(session -> matchesSemester(session, semesterId))
+                .filter(session -> !holidays.contains(session.getSessionDate()))
+                .filter(session -> isInEnrollment(session, enrollments))
+                .filter(this::canViewStudentSession)
+                .toList();
 
-        List<SubjectSummaryDto> subjectSummaries = new ArrayList<>();
-        for (var entry : bySubject.entrySet()) {
-            List<AttendanceRecord> list = entry.getValue();
-            var subj = list.get(0).getLectureSession().getSubject();
-            var counts = countStatuses(list, settings);
-            subjectSummaries.add(new SubjectSummaryDto(
-                    subj.getId(), subj.getCode(), subj.getName(),
-                    counts.total(), counts.present(), counts.late(), counts.excused(), counts.absent(),
-                    counts.percentage(), reqPct, counts.total() > 0 && counts.percentage() < reqPct
-            ));
+        Map<Long, Subject> subjects = new LinkedHashMap<>();
+        for (AttendanceRecord record : records) {
+            Subject subject = record.getLectureSession().getSubject();
+            subjects.put(subject.getId(), subject);
         }
-
-        var overall = countStatuses(validRecords, settings);
+        for (LectureSession session : upcoming) {
+            Subject subject = session.getSubject();
+            subjects.put(subject.getId(), subject);
+        }
+        var bySubject = records.stream()
+                .collect(Collectors.groupingBy(r -> r.getLectureSession().getSubject().getId()));
+        var remainingBySubject = upcoming.stream()
+                .collect(Collectors.groupingBy(s -> s.getSubject().getId(), Collectors.counting()));
+        double threshold = settings.getRequiredAttendancePercentage().doubleValue();
+        List<SubjectSummaryDto> subjectSummaries = subjects.values().stream()
+                .sorted(Comparator.comparing(Subject::getCode))
+                .map(subject -> {
+                    var counts = AttendanceCalculation.count(bySubject.getOrDefault(subject.getId(), List.of()), settings);
+                    return new SubjectSummaryDto(subject.getId(), subject.getCode(), subject.getName(),
+                            counts.total(), counts.present(), counts.late(), counts.excused(), counts.absent(),
+                            counts.percentage(), threshold, belowThreshold(counts, threshold), counts.weightedAttended(),
+                            remainingBySubject.getOrDefault(subject.getId(), 0L).intValue());
+                }).toList();
+        var overall = AttendanceCalculation.count(records, settings);
+        var academicEnrollments = SecurityUtils.currentUser().getRole() == Role.TEACHER
+                ? List.<StudentEnrollment>of() : enrollments;
         return new StudentAttendanceSummaryDto(
-                student.getId(), student.getUser().getFullName(), student.getRollNumber(),
+                studentId, student.getUser().getFullName(), student.getRollNumber(),
                 overall.total(), overall.present(), overall.late(), overall.excused(), overall.absent(),
-                overall.percentage(), reqPct, overall.total() > 0 && overall.percentage() < reqPct,
-                subjectSummaries
+                overall.percentage(), threshold, belowThreshold(overall, threshold),
+                subjectSummaries, overall.weightedAttended(), upcoming.size(),
+                currentPlacement(academicEnrollments, today), semesterOptions(academicEnrollments)
         );
     }
 
-    private record StatusCounts(int total, int present, int late, int excused, int absent, double percentage) {}
-
-    private static StatusCounts countStatuses(List<AttendanceRecord> records, InstitutionSettings settings) {
-        int present = 0, late = 0, excused = 0, absent = 0;
-        double weighted = 0.0;
-        for (AttendanceRecord r : records) {
-            switch (r.getStatus()) {
-                case PRESENT -> { present++; weighted += 1.0; }
-                case LATE -> {
-                    late++;
-                    if (settings.isLateCountsAsPresent()) weighted += settings.getLateWeight().doubleValue();
-                }
-                case EXCUSED -> {
-                    excused++;
-                    if (settings.isExcusedCountsAsPresent()) weighted += 1.0;
-                }
-                case ABSENT -> absent++;
-                case NOT_MARKED -> {}
-            }
-        }
-        int total = present + late + excused + absent;
-        double pct = total == 0 ? 0.0 : Math.round((weighted * 100.0 / total) * 100.0) / 100.0;
-        return new StatusCounts(total, present, late, excused, absent, pct);
+    private static AcademicPlacementDto currentPlacement(List<StudentEnrollment> enrollments, LocalDate today) {
+        return enrollments.stream().filter(enrollment -> "ACTIVE".equals(enrollment.getStatus()))
+                .filter(enrollment -> enrollment.isEffectiveOn(today))
+                .max(Comparator.comparing(StudentEnrollment::getEnrolledAt))
+                .map(enrollment -> {
+                    var section = enrollment.getClassSection();
+                    var semester = section.getSemester();
+                    return new AcademicPlacementDto(section.getDepartment().getName(),
+                            section.getCourse() == null ? null : section.getCourse().getName(),
+                            semester == null ? null : semester.getName(), section.getName(),
+                            semester == null ? null : semester.getAcademicYear().getName());
+                })
+                .orElse(null);
     }
 
-    private void enforceStudentReadAccess(Role role, Long callerUserId, Student targetStudent) {
-        if (role == Role.STUDENT && !targetStudent.getUser().getId().equals(callerUserId)) {
-            throw new ForbiddenException("Students may only view their own attendance records.");
-        }
-        if (role == Role.PARENT) {
-            boolean linked = parentLinkRepository.findByStudentId(targetStudent.getId()).stream()
-                    .anyMatch(l -> l.isAuthorized() && l.isConsentGrantedByStudent()
-                            && l.getParent().getUser().getId().equals(callerUserId));
-            if (!linked) {
-                throw new ForbiddenException("Parent is not authorized to access this student's attendance.");
+    private static List<SemesterOptionDto> semesterOptions(List<StudentEnrollment> enrollments) {
+        return enrollments.stream().map(enrollment -> enrollment.getClassSection().getSemester())
+                .filter(Objects::nonNull).distinct()
+                .sorted(Comparator.comparing(Semester::getStartDate).reversed())
+                .map(semester -> new SemesterOptionDto(semester.getId(), semester.getName(),
+                        semester.getAcademicYear().getName()))
+                .toList();
+    }
+
+    private static boolean belowThreshold(AttendanceCalculation.Counts counts, double threshold) {
+        return counts.total() > 0 && counts.weightedAttended() * 100 < threshold * counts.total();
+    }
+
+    private Set<LocalDate> holidayDates(Long institutionId) {
+        return holidayRepository.findByInstitutionIdOrderByHolidayDateDesc(institutionId)
+                .stream().map(Holiday::getHolidayDate).collect(Collectors.toSet());
+    }
+
+    private List<AttendanceRecord> visibleRecords(Student student) {
+        return visibleRecords(student, enrollmentRepository.findByStudentIdAndInstitutionId(
+                student.getId(), student.getInstitution().getId()));
+    }
+
+    private List<AttendanceRecord> visibleRecords(Student student, List<StudentEnrollment> enrollments) {
+        Long institutionId = student.getInstitution().getId();
+        return attendanceRepository
+                .findByStudentIdOrderByLectureSessionSessionDateDescLectureSessionStartTimeDesc(student.getId())
+                .stream()
+                .filter(record -> record.getInstitution().getId().equals(institutionId))
+                .filter(record -> record.getLectureSession().getInstitution().getId().equals(institutionId))
+                .filter(record -> record.getLectureSession().getStatus() != LectureSession.SessionStatus.CANCELLED)
+                .filter(record -> isInEnrollment(record.getLectureSession(), enrollments))
+                .filter(record -> canViewStudentSession(record.getLectureSession()))
+                .toList();
+    }
+
+    private static boolean isInEnrollment(LectureSession session, List<StudentEnrollment> enrollments) {
+        return enrollments.stream().anyMatch(enrollment ->
+                enrollment.getClassSection().getId().equals(session.getClassSection().getId())
+                        && enrollment.isEffectiveOn(session.getSessionDate()));
+    }
+
+    private boolean canViewStudentSession(LectureSession session) {
+        return SecurityUtils.currentUser().getRole() != Role.TEACHER || access.canManageAsTeacher(session);
+    }
+
+    private static boolean matchesSemester(LectureSession session, Long semesterId) {
+        if (semesterId == null) return true;
+        var semester = session.getClassSection().getSemester();
+        return semester != null && semester.getId().equals(semesterId);
+    }
+
+    private Student requireVisibleStudent(Long studentId) {
+        var caller = SecurityUtils.currentUser();
+        Student student = studentRepository.findByIdAndInstitutionId(studentId, caller.getInstitutionId())
+                .orElseThrow(() -> new ResourceNotFoundException("Student not found"));
+        switch (caller.getRole()) {
+            case ADMIN -> { }
+            case STUDENT -> {
+                if (!student.getUser().getId().equals(caller.getId())) {
+                    throw new ForbiddenException("Students may only view their own attendance.");
+                }
+            }
+            case TEACHER -> {
+                var teacher = teacherRepository.findByUserId(caller.getId())
+                        .orElseThrow(() -> new ResourceNotFoundException("Teacher profile not found"));
+                LocalDate today = LocalDate.now(ZoneId.of(student.getInstitution().getTimezone()));
+                boolean assigned = enrollmentRepository.findByStudentIdAndStatus(studentId, "ACTIVE").stream()
+                        .anyMatch(enrollment -> enrollment.isEffectiveOn(today)
+                                && assignments.hasSectionAssignment(caller.getInstitutionId(), teacher.getId(),
+                                        enrollment.getClassSection().getId(), today));
+                if (!assigned) {
+                    throw new ForbiddenException("This student is outside your assigned class sections.");
+                }
+            }
+            case PARENT -> {
+                boolean linked = parentLinkRepository.findByStudentId(studentId).stream()
+                        .anyMatch(link -> link.isAuthorized() && link.isConsentGrantedByStudent()
+                                && link.getParent().getUser().getId().equals(caller.getId()));
+                if (!linked) throw new ForbiddenException("Parent is not authorized to access this student's attendance.");
             }
         }
+        return student;
     }
 
     private void notifyAbsence(Student student, LectureSession session) {
@@ -377,6 +476,10 @@ public class AttendanceService {
     }
 
     public static AttendanceRecordDto toDto(AttendanceRecord r) {
+        return toDto(r, false);
+    }
+
+    private static AttendanceRecordDto toDto(AttendanceRecord r, boolean parentView) {
         return new AttendanceRecordDto(
                 r.getId(),
                 r.getLectureSession().getId(),
@@ -389,8 +492,8 @@ public class AttendanceService {
                 r.getLectureSession().getSessionDate(),
                 r.getStatus(),
                 r.getMethod(),
-                r.getConfidenceScore(),
-                r.getRemarks(),
+                parentView ? null : r.getConfidenceScore(),
+                parentView ? null : r.getRemarks(),
                 r.getMarkedAt()
         );
     }

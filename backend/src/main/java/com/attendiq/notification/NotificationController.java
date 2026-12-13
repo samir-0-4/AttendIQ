@@ -62,7 +62,7 @@ public class NotificationController {
     @PostMapping("/read-all")
     @Transactional
     public ApiResponse<Void> markAllRead() {
-        notificationRepository.markAllAsRead(SecurityUtils.currentUser().getId());
+        notificationRepository.markAllAsRead(SecurityUtils.currentUser().getId(), Instant.now());
         return ApiResponse.ok("All notifications marked as read", null);
     }
 

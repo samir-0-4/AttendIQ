@@ -2,7 +2,6 @@ package com.attendiq.config;
 
 import com.attendiq.security.CustomUserDetailsService;
 import com.attendiq.security.JwtService;
-import io.jsonwebtoken.Claims;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.messaging.Message;
 import org.springframework.messaging.MessageChannel;
@@ -13,7 +12,7 @@ import org.springframework.messaging.simp.stomp.StompHeaderAccessor;
 import org.springframework.messaging.support.ChannelInterceptor;
 import org.springframework.messaging.support.MessageHeaderAccessor;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.userdetails.UserDetails;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.web.socket.config.annotation.EnableWebSocketMessageBroker;
 import org.springframework.web.socket.config.annotation.StompEndpointRegistry;
 import org.springframework.web.socket.config.annotation.WebSocketMessageBrokerConfigurer;
@@ -42,14 +41,10 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
 
     @Override
     public void registerStompEndpoints(StompEndpointRegistry registry) {
-        registry.addEndpoint("/ws")
-                .setAllowedOrigins(
-                        properties.getFrontendUrl(),
-                        "http://localhost:5173",
-                        "http://localhost:4173",
-                        "http://localhost"
-                )
-                .withSockJS();
+        String[] origins = java.util.Arrays.stream(properties.getFrontendUrl().split(","))
+                .map(String::trim).filter(s -> !s.isEmpty()).toArray(String[]::new);
+        registry.addEndpoint("/ws").setAllowedOrigins(origins);
+        registry.addEndpoint("/ws-sockjs").setAllowedOrigins(origins).withSockJS();
     }
 
     @Override
@@ -58,18 +53,27 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
             @Override
             public Message<?> preSend(Message<?> message, MessageChannel channel) {
                 StompHeaderAccessor accessor = MessageHeaderAccessor.getAccessor(message, StompHeaderAccessor.class);
-                if (accessor != null && StompCommand.CONNECT.equals(accessor.getCommand())) {
-                    String authHeader = accessor.getFirstNativeHeader("Authorization");
-                    if (authHeader != null && authHeader.startsWith("Bearer ")) {
-                        try {
-                            Claims claims = jwtService.parseClaims(authHeader.substring(7).trim());
-                            String email = claims.get("email", String.class);
-                            UserDetails userDetails = userDetailsService.loadUserByUsername(email);
-                            accessor.setUser(new UsernamePasswordAuthenticationToken(
-                                    userDetails, null, userDetails.getAuthorities()));
-                        } catch (Exception ignored) {
-                        }
+                if (accessor == null || accessor.getCommand() == null) return message;
+                if (StompCommand.CONNECT.equals(accessor.getCommand()) || StompCommand.STOMP.equals(accessor.getCommand())) {
+                    String authorization = accessor.getFirstNativeHeader("Authorization");
+                    if (authorization == null || !authorization.startsWith("Bearer ")) {
+                        throw new AccessDeniedException("WebSocket authentication is required");
                     }
+                    try {
+                        var principal = userDetailsService.loadSessionUser(jwtService.parseClaims(authorization.substring(7).trim()));
+                        if (!principal.isEnabled() || !principal.isAccountNonLocked() || principal.isMustChangePassword()) {
+                            throw new AccessDeniedException("WebSocket account is not active");
+                        }
+                        accessor.setUser(new UsernamePasswordAuthenticationToken(principal, null, principal.getAuthorities()));
+                    } catch (RuntimeException exception) {
+                        throw new AccessDeniedException("WebSocket authentication failed");
+                    }
+                } else if (StompCommand.SUBSCRIBE.equals(accessor.getCommand())) {
+                    if (accessor.getUser() == null || !"/user/queue/notifications".equals(accessor.getDestination())) {
+                        throw new AccessDeniedException("WebSocket destination is not allowed");
+                    }
+                } else if (StompCommand.SEND.equals(accessor.getCommand())) {
+                    throw new AccessDeniedException("Client messages are disabled");
                 }
                 return message;
             }

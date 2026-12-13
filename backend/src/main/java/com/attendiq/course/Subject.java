@@ -2,6 +2,7 @@ package com.attendiq.course;
 
 import com.attendiq.department.Department;
 import com.attendiq.institution.Institution;
+import com.attendiq.department.Semester;
 import jakarta.persistence.*;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -9,6 +10,13 @@ import java.time.Instant;
 @Entity
 @Table(name = "subjects")
 public class Subject {
+
+    @Column(nullable = false)
+    private boolean archived = false;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "semester_id")
+    private Semester semester;
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -57,4 +65,8 @@ public class Subject {
     public void setName(String name) { this.name = name; }
     public BigDecimal getCredits() { return credits; }
     public void setCredits(BigDecimal credits) { this.credits = credits; }
+    public boolean isArchived() { return archived; }
+    public void setArchived(boolean archived) { this.archived = archived; }
+    public Semester getSemester() { return semester; }
+    public void setSemester(Semester semester) { this.semester = semester; }
 }

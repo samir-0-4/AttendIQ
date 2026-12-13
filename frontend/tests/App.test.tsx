@@ -29,12 +29,14 @@ describe('AttendIQ Frontend Suite', () => {
     expect(await screen.findByText(/Password is required/i)).toBeInTheDocument();
   });
 
-  it('computes attendance recovery accurately in CalculatorPage', () => {
+  it('computes the public attendance recovery plan from entered lecture counts', async () => {
     renderWithProviders(<CalculatorPage publicMode />);
-    expect(screen.getByText('Smart Attendance Calculator')).toBeInTheDocument();
-    // Default is 19 / 28 = 67.86%, target 75% -> ceil((0.75*28 - 19)/0.25) = 8 classes
-    expect(screen.getByText('67.86%')).toBeInTheDocument();
-    expect(screen.getByText('8 classes')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Finalized lectures with attendance'), { target: { value: '28' } });
+    fireEvent.change(screen.getByLabelText('Attendance credit'), { target: { value: '19' } });
+    fireEvent.change(screen.getByLabelText('Remaining scheduled lectures'), { target: { value: '18' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Calculate' }));
+    expect(await screen.findByText('67.86%')).toBeInTheDocument();
+    expect(screen.getByText(/Attend the next 8 lecture/)).toBeInTheDocument();
   });
 
   it('toggles dark mode theme cleanly in store', () => {

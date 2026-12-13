@@ -39,7 +39,7 @@ public class AiClientService {
             return objectMapper.createObjectNode()
                     .put("status", "offline")
                     .put("ai_available", false)
-                    .put("message", e.getMessage());
+                    .put("message", "The AI service is currently unavailable.");
         }
     }
 
@@ -142,7 +142,6 @@ public class AiClientService {
     private static HttpEntity<ByteArrayResource> filePart(byte[] bytes, String filename, MediaType mediaType) {
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(mediaType);
-        headers.setContentDispositionFormData("file", filename);
         return new HttpEntity<>(new NamedByteResource(bytes, filename), headers);
     }
 

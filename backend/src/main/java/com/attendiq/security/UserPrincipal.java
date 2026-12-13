@@ -1,5 +1,6 @@
 package com.attendiq.security;
 
+import com.attendiq.user.User;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.userdetails.UserDetails;
@@ -18,9 +19,16 @@ public class UserPrincipal implements UserDetails {
     private final Role role;
     private final boolean enabled;
     private final Instant lockedUntil;
+    private final boolean mustChangePassword;
+    private final long sessionVersion;
 
     public UserPrincipal(Long id, Long institutionId, String fullName, String email,
                          String passwordHash, Role role, boolean enabled, Instant lockedUntil) {
+        this(id, institutionId, fullName, email, passwordHash, role, enabled, lockedUntil, false, 0);
+    }
+
+    public UserPrincipal(Long id, Long institutionId, String fullName, String email, String passwordHash,
+                         Role role, boolean enabled, Instant lockedUntil, boolean mustChangePassword, long sessionVersion) {
         this.id = id;
         this.institutionId = institutionId;
         this.fullName = fullName;
@@ -29,6 +37,15 @@ public class UserPrincipal implements UserDetails {
         this.role = role;
         this.enabled = enabled;
         this.lockedUntil = lockedUntil;
+        this.mustChangePassword = mustChangePassword;
+        this.sessionVersion = sessionVersion;
+    }
+
+    public static UserPrincipal from(User user) {
+        return new UserPrincipal(user.getId(), user.getInstitution().getId(), user.getFullName(), user.getEmail(),
+                user.getPasswordHash(), user.getRole(), user.isEnabled() && !user.isArchived()
+                && user.isPasswordAccessReady() && !user.isInvitationPending() && user.getInstitution().isActive(), user.getLockedUntil(),
+                user.isMustChangePassword(), user.getSessionVersion());
     }
 
     public Long getId() { return id; }
@@ -36,10 +53,12 @@ public class UserPrincipal implements UserDetails {
     public String getFullName() { return fullName; }
     public String getEmail() { return email; }
     public Role getRole() { return role; }
+    public boolean isMustChangePassword() { return mustChangePassword; }
+    public long getSessionVersion() { return sessionVersion; }
 
     @Override
     public Collection<? extends GrantedAuthority> getAuthorities() {
-        return List.of(new SimpleGrantedAuthority("ROLE_" + role.name()));
+        return List.of(new SimpleGrantedAuthority(mustChangePassword ? "ROLE_PASSWORD_CHANGE_ONLY" : "ROLE_" + role.name()));
     }
 
     @Override

@@ -16,11 +16,20 @@ public class RestClientConfig {
         factory.setConnectTimeout(Duration.ofMillis(3000));
         factory.setReadTimeout(Duration.ofMillis(properties.getAiService().getTimeoutMs()));
 
+        String baseUrl = normalizeBaseUrl(properties.getAiService().getUrl());
         return RestClient.builder()
-                .baseUrl(properties.getAiService().getUrl())
+                .baseUrl(baseUrl)
                 .defaultHeader("X-AI-Service-Token", properties.getAiService().getToken())
                 .requestFactory(factory)
                 .build();
+    }
+
+    private static String normalizeBaseUrl(String rawUrl) {
+        if (rawUrl == null || rawUrl.isBlank()) {
+            return "http://localhost:8000";
+        }
+        String trimmed = rawUrl.trim();
+        return (trimmed.startsWith("http://") || trimmed.startsWith("https://")) ? trimmed : "http://" + trimmed;
     }
 
     @Bean
