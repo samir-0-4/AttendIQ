@@ -36,5 +36,9 @@ public class ProductionConfigValidator {
         if (aiToken == null || aiToken.contains("dev-ai-service-token")) {
             throw new IllegalStateException("Production profile requires a secure AI_SERVICE_TOKEN");
         }
+        String storageType = properties.getStorage().getType();
+        if (active.contains("prod") && !"disabled".equalsIgnoreCase(storageType) && !"s3".equalsIgnoreCase(storageType)) {
+            throw new IllegalStateException("Production profile requires STORAGE_TYPE=disabled or s3");
+        }
     }
 }

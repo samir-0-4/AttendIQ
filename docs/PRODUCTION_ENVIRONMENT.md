@@ -31,6 +31,7 @@ Never commit real secret values or credentials to Git. All secrets below are sup
 | `COOKIE_SECURE` | Yes | `true` in production |
 | `COOKIE_SAME_SITE` | Yes | `Lax` when using same-origin Vercel API proxy; `None` if direct cross-origin Vercel -> Render requests |
 | `STORAGE_TYPE` | Recommended | `s3` (Backblaze B2 / R2 / S3) for persistent cloud files; `disabled` returns explicit `503` on file uploads so ephemeral container storage is never used silently |
+| `STORAGE_UPLOADS_ENABLED` | After verification only | Defaults to `false` in production. Set to `true` only after verifying private object storage, access control, retention, and redeploy persistence. |
 | `STORAGE_ENDPOINT` | If `s3` | S3/R2/B2 endpoint URL (e.g., `https://s3.<region>.backblazeb2.com` or R2 endpoint) |
 | `STORAGE_BUCKET` | If `s3` | Private bucket name (block all public access) |
 | `STORAGE_REGION` | If `s3` | e.g., `us-west-004` (Backblaze B2) or `auto` (R2) |
@@ -41,7 +42,7 @@ Never commit real secret values or credentials to Git. All secrets below are sup
 | `MAIL_API_KEY`, `MAIL_FROM` | If `brevo`/`resend` | Verified provider API key and sender email address (`RESEND_API_KEY` alias supported for `resend`) |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM`, `SMTP_AUTH`, `SMTP_STARTTLS` | If `smtp` | SMTP relay credentials (local Mailpit uses defaults) |
 | `GROQ_API_KEY` | Optional | Free-tier Groq API key; system gracefully uses deterministic answers when blank |
-| `LLM_MODEL` | Optional | `llama-3.1-8b-instant` |
+| `LLM_MODEL` | Optional | `openai/gpt-oss-20b` |
 
 ---
 

@@ -1,6 +1,7 @@
 package com.attendiq.recognition;
 
 import com.attendiq.common.BusinessException;
+import com.attendiq.config.AttendIQProperties;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
@@ -26,13 +27,21 @@ public class AiClientService {
 
     private final RestClient aiRestClient;
     private final ObjectMapper objectMapper;
+    private final AttendIQProperties properties;
 
-    public AiClientService(RestClient aiRestClient, ObjectMapper objectMapper) {
+    public AiClientService(RestClient aiRestClient, ObjectMapper objectMapper, AttendIQProperties properties) {
         this.aiRestClient = aiRestClient;
         this.objectMapper = objectMapper;
+        this.properties = properties;
     }
 
     public JsonNode getStatus() {
+        if (properties.isDemoMode()) {
+            return objectMapper.createObjectNode()
+                    .put("status", "disabled in demo")
+                    .put("ai_available", false)
+                    .put("message", "Facial recognition is disabled in the public sample workspace.");
+        }
         try {
             return aiRestClient.get().uri("/status").retrieve().body(JsonNode.class);
         } catch (Exception e) {

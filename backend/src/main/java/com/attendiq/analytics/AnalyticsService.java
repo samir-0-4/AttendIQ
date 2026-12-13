@@ -2,6 +2,7 @@ package com.attendiq.analytics;
 
 import com.attendiq.attendance.*;
 import com.attendiq.common.ResourceNotFoundException;
+import com.attendiq.config.AttendIQProperties;
 import com.attendiq.institution.InstitutionSettings;
 import com.attendiq.institution.InstitutionSettingsRepository;
 import com.attendiq.recognition.AiClientService;
@@ -40,6 +41,7 @@ public class AnalyticsService {
     private final AiClientService aiClientService;
     private final ObjectMapper objectMapper;
     private final CalculatorService calculator;
+    private final AttendIQProperties properties;
 
     public AnalyticsService(StudentRepository studentRepository,
                             TeacherRepository teacherRepository,
@@ -51,7 +53,8 @@ public class AnalyticsService {
                             AttendancePredictionRepository predictionRepository,
                             AttendanceService attendanceService,
                             AiClientService aiClientService,
-                            ObjectMapper objectMapper, CalculatorService calculator) {
+                            ObjectMapper objectMapper, CalculatorService calculator,
+                            AttendIQProperties properties) {
         this.studentRepository = studentRepository;
         this.teacherRepository = teacherRepository;
         this.enrollmentRepository = enrollmentRepository;
@@ -64,6 +67,7 @@ public class AnalyticsService {
         this.aiClientService = aiClientService;
         this.objectMapper = objectMapper;
         this.calculator = calculator;
+        this.properties = properties;
     }
 
     public record DailyTrendPoint(LocalDate date, int present, int absent, int late, int excused, double percentage) {}
@@ -201,8 +205,8 @@ public class AnalyticsService {
                 "required_percentage", threshold
         );
 
-        JsonNode aiPred = individualForecast && summary.totalLectures() > 0
-                ? aiClientService.predictAttendance(features) : null;
+        boolean runAndStoreForecast = individualForecast && !properties.isDemoMode() && summary.totalLectures() > 0;
+        JsonNode aiPred = runAndStoreForecast ? aiClientService.predictAttendance(features) : null;
         double projectedPct;
         int riskScore;
         AttendancePrediction.RiskLevel riskLevel;
@@ -248,7 +252,7 @@ public class AnalyticsService {
                     sub.percentage(), subProj, classifyRisk(subScore));
         }).toList();
 
-        if (individualForecast && summary.totalLectures() > 0 && principal.getRole() != Role.TEACHER) {
+        if (runAndStoreForecast && principal.getRole() != Role.TEACHER) {
             savePrediction(student, summary.overallPercentage(), projectedPct, riskLevel, riskScore,
                     methodology, factors, recommendations);
         }

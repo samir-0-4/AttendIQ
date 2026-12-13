@@ -26,8 +26,12 @@ import com.attendiq.user.UserRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.availability.AvailabilityChangeEvent;
+import org.springframework.boot.availability.ReadinessState;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.ApplicationContext;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.ActiveProfiles;
@@ -49,6 +53,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @ActiveProfiles("test")
 class MultiTenantSecurityIntegrationTest {
 
+    @Autowired private ApplicationContext applicationContext;
     @Autowired private MockMvc mvc;
     @Autowired private ObjectMapper json;
     @Autowired private JwtService jwt;
@@ -69,6 +74,24 @@ class MultiTenantSecurityIntegrationTest {
     @Autowired private ParentStudentLinkRepository parentLinks;
     @Autowired private LectureSessionRepository sessions;
     @Autowired private AttendanceRecordRepository attendance;
+
+    @Test
+    void exposesUncachedReadinessOnlyWhenAcceptingTraffic() throws Exception {
+        AvailabilityChangeEvent.publish(applicationContext, ReadinessState.REFUSING_TRAFFIC);
+        try {
+            mvc.perform(get("/api/v1/readiness"))
+                    .andExpect(status().isServiceUnavailable())
+                    .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+                    .andExpect(content().json("{\"status\":\"OUT_OF_SERVICE\"}"));
+        } finally {
+            AvailabilityChangeEvent.publish(applicationContext, ReadinessState.ACCEPTING_TRAFFIC);
+        }
+
+        mvc.perform(get("/api/v1/readiness"))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+                .andExpect(content().json("{\"status\":\"UP\"}"));
+    }
 
     @Test
     void enforcesCrossTenantTeacherExcusePrivacyAndPresentProtection() throws Exception {

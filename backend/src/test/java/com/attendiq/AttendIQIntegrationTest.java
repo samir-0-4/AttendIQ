@@ -3,11 +3,14 @@ package com.attendiq;
 import com.attendiq.attendance.*;
 import com.attendiq.course.*;
 import com.attendiq.department.*;
+import com.attendiq.excuse.OcrResultRepository;
 import com.attendiq.institution.Institution;
 import com.attendiq.institution.InstitutionRepository;
 import com.attendiq.institution.InstitutionSettings;
 import com.attendiq.institution.InstitutionSettingsRepository;
 import com.attendiq.security.Role;
+import com.attendiq.storage.AttachmentRepository;
+import com.attendiq.storage.StorageService;
 import com.attendiq.student.*;
 import com.attendiq.teacher.*;
 import com.attendiq.timetable.*;
@@ -65,6 +68,9 @@ class AttendIQIntegrationTest {
     @Autowired private StudentEnrollmentRepository enrollmentRepository;
     @Autowired private LectureSessionRepository sessionRepository;
     @Autowired private AttendanceRecordRepository attendanceRepository;
+    @Autowired private AttachmentRepository attachments;
+    @Autowired private OcrResultRepository ocrResults;
+    @Autowired private StorageService storage;
 
     private String adminToken;
     private String teacherToken;
@@ -377,8 +383,14 @@ class AttendIQIntegrationTest {
                 .andExpect(jsonPath("$.data.status").value("PENDING"))
                 .andReturn();
 
-        Long excuseId = objectMapper.readTree(submitRes.getResponse().getContentAsString())
-                .path("data").path("id").asLong();
+        JsonNode submitted = objectMapper.readTree(submitRes.getResponse().getContentAsString()).path("data");
+        Long excuseId = submitted.path("id").asLong();
+        Long attachmentId = submitted.path("attachmentId").asLong();
+        assertTrue(ocrResults.findByExcuseRequestId(excuseId).isPresent());
+        mockMvc.perform(get("/api/v1/attachments/" + attachmentId + "/download")
+                        .header("Authorization", "Bearer " + student1Token))
+                .andExpect(status().isOk()).andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(content().bytes(validPng));
 
         // Teacher approves excuse -> updates attendance to EXCUSED
         mockMvc.perform(post("/api/v1/excuses/" + excuseId + "/review")
@@ -389,6 +401,16 @@ class AttendIQIntegrationTest {
                 .andExpect(jsonPath("$.data.status").value("APPROVED"));
         assertEquals(AttendanceStatus.EXCUSED, attendanceRepository
                 .findByLectureSessionIdAndStudentId(lecture.getId(), student1Id).orElseThrow().getStatus());
+
+        var expired = attachments.findById(attachmentId).orElseThrow();
+        expired.setRetentionUntil(Instant.now().minusSeconds(1));
+        attachments.saveAndFlush(expired);
+        mockMvc.perform(get("/api/v1/attachments/" + attachmentId + "/download")
+                        .header("Authorization", "Bearer " + student1Token))
+                .andExpect(status().isNotFound());
+        assertEquals(1, storage.purgeExpiredAttachments());
+        assertTrue(attachments.findById(attachmentId).isEmpty());
+        assertTrue(ocrResults.findByExcuseRequestId(excuseId).isEmpty());
     }
 
     @Test

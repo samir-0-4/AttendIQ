@@ -7,6 +7,7 @@ import com.attendiq.common.ResourceNotFoundException;
 import com.attendiq.excuse.ExcuseService;
 import com.attendiq.security.Role;
 import com.attendiq.security.SecurityUtils;
+import org.springframework.http.CacheControl;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -53,6 +54,7 @@ public class AttachmentController {
         auditService.log("ATTACHMENT_DOWNLOADED", "ATTACHMENT", String.valueOf(att.getId()), "SUCCESS", att.getOriginalFilename());
 
         return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
                 .contentType(MediaType.parseMediaType(att.getContentType()))
                 .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment().filename(att.getOriginalFilename()).build().toString())
                 .header("X-Content-Type-Options", "nosniff")

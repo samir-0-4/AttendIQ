@@ -12,6 +12,7 @@ import com.attendiq.institution.InstitutionSettingsRepository;
 import com.attendiq.security.Role;
 import com.attendiq.user.User;
 import com.attendiq.user.UserRepository;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -47,8 +48,16 @@ public class InstitutionRegistrationService {
         this.rateLimit = rateLimit;
     }
 
+    public boolean available() {
+        return mail.available();
+    }
+
     @Transactional
     public void begin(AuthController.RegisterRequest registration, String remoteAddress) {
+        if (!available()) {
+            throw new BusinessException("Institution registration requires email verification. Email delivery is currently unavailable.",
+                    HttpStatus.SERVICE_UNAVAILABLE);
+        }
         if (registration.role() != null && registration.role() != Role.ADMIN) {
             throw new BusinessException("Public registration is only available for a new institution.");
         }

@@ -72,7 +72,7 @@ public class AttendIQProperties {
 
     public static class Llm {
         private String groqApiKey = "";
-        private String model = "llama-3.1-8b-instant";
+        private String model = "openai/gpt-oss-20b";
         private String baseUrl = "https://api.groq.com/openai/v1";
 
         public String getGroqApiKey() { return groqApiKey; }
@@ -85,6 +85,7 @@ public class AttendIQProperties {
 
     public static class Storage {
         private String type = "local";
+        private boolean uploadsEnabled = true;
         private String path = "./storage";
         private String endpoint = "";
         private String bucket = "";
@@ -94,6 +95,8 @@ public class AttendIQProperties {
 
         public String getType() { return type; }
         public void setType(String type) { this.type = type; }
+        public boolean isUploadsEnabled() { return uploadsEnabled; }
+        public void setUploadsEnabled(boolean uploadsEnabled) { this.uploadsEnabled = uploadsEnabled; }
         public String getPath() { return path; }
         public void setPath(String path) { this.path = path; }
         public String getEndpoint() { return endpoint; }

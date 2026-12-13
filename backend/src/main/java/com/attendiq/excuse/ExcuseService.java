@@ -368,7 +368,11 @@ public class ExcuseService {
     }
 
     private ExcuseDto toDto(ExcuseRequest r) {
-        OcrSummaryDto ocrDto = ocrRepository.findByExcuseRequestId(r.getId())
+        var attachment = r.getAttachment();
+        if (attachment != null && attachment.isExpired(Instant.now())) {
+            attachment = null;
+        }
+        OcrSummaryDto ocrDto = attachment == null ? null : ocrRepository.findByExcuseRequestId(r.getId())
                 .map(o -> new OcrSummaryDto(
                         o.getExtractedText(), o.getSummary(), o.getSuggestedCategory(),
                         o.getExtractedDates(), o.isDuplicateHashMatch(),
@@ -386,8 +390,8 @@ public class ExcuseService {
                 r.getEndDate(),
                 r.getCategory(),
                 r.getExplanation(),
-                r.getAttachment() != null ? r.getAttachment().getId() : null,
-                r.getAttachment() != null ? r.getAttachment().getOriginalFilename() : null,
+                attachment != null ? attachment.getId() : null,
+                attachment != null ? attachment.getOriginalFilename() : null,
                 r.getStatus(),
                 r.getTeacherComment(),
                 r.getStudentClarification(),

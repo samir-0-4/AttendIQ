@@ -38,8 +38,8 @@ public class RestClientConfig {
     @Bean
     public RestClient llmRestClient() {
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
-        factory.setConnectTimeout(Duration.ofMillis(4000));
-        factory.setReadTimeout(Duration.ofMillis(20000));
+        factory.setConnectTimeout(Duration.ofSeconds(3));
+        factory.setReadTimeout(Duration.ofSeconds(8));
         return RestClient.builder()
                 .requestFactory(factory)
                 .build();

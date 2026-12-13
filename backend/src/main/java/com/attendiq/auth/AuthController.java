@@ -17,7 +17,9 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseCookie;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.web.csrf.CsrfToken;
 import org.springframework.web.bind.annotation.*;
 
@@ -69,6 +71,7 @@ public class AuthController {
     public record MfaCodeRequest(@NotBlank String code) {}
     public record DisableMfaRequest(@NotBlank String password) {}
     public record LoginResponse(AuthService.UserProfileDto user, boolean mfaRequired, String accessToken) {}
+    public record RegistrationStatus(boolean available) {}
 
     @GetMapping("/csrf")
     public ApiResponse<Map<String, String>> csrf(CsrfToken token) {
@@ -95,6 +98,12 @@ public class AuthController {
     public ApiResponse<Void> register(@Valid @RequestBody RegisterRequest req, HttpServletRequest request) {
         registrations.begin(req, request.getRemoteAddr());
         return ApiResponse.ok("Check your email to verify and create your institution.", null);
+    }
+
+    @GetMapping("/registration-status")
+    public ResponseEntity<ApiResponse<RegistrationStatus>> registrationStatus() {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(ApiResponse.ok(new RegistrationStatus(registrations.available())));
     }
 
     @PostMapping("/activate-account")

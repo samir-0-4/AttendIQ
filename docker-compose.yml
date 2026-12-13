@@ -63,7 +63,7 @@ services:
       AI_SERVICE_URL: http://ai-service:8000
       AI_SERVICE_TOKEN: ${AI_SERVICE_TOKEN:-dev-ai-service-token-change-me}
       GROQ_API_KEY: ${GROQ_API_KEY:-}
-      LLM_MODEL: ${LLM_MODEL:-llama-3.1-8b-instant}
+      LLM_MODEL: ${LLM_MODEL:-openai/gpt-oss-20b}
       MAIL_ENABLED: ${MAIL_ENABLED:-true}
       MAIL_PROVIDER: ${MAIL_PROVIDER:-smtp}
       MAIL_FROM: ${MAIL_FROM:-noreply@attendiq.local}

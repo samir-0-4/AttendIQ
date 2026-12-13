@@ -1,6 +1,7 @@
 package com.attendiq;
 
 import com.attendiq.institution.InstitutionRepository;
+import com.attendiq.notification.NotificationService;
 import com.attendiq.user.UserRepository;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -20,7 +21,10 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
+import java.time.Duration;
 import java.time.LocalDate;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -28,6 +32,7 @@ import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.regex.Pattern;
 
+import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -44,6 +49,8 @@ class AccountOnboardingIntegrationTest {
     @Autowired private InstitutionRepository institutions;
     @Autowired private UserRepository users;
     @Autowired private CapturingMailSender mail;
+    @Autowired private NotificationService notifications;
+    @Autowired private PlatformTransactionManager transactions;
 
     @TestConfiguration
     static class MailFixture {
@@ -63,6 +70,9 @@ class AccountOnboardingIntegrationTest {
 
     @Test
     void institutionVerificationCreatesExactlyOneTenantAndAdministratorAndRejectsExistingCampusJoin() throws Exception {
+        mvc.perform(get("/api/v1/auth/registration-status"))
+                .andExpect(status().isOk()).andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.data.available").value(true));
         String email = "founder@controlled-test.example";
         String code = "CONTROLLED-VERIFY";
         Map<String, Object> payload = registration(email, code);
@@ -90,6 +100,15 @@ class AccountOnboardingIntegrationTest {
                 .andExpect(status().isConflict());
         JsonNode login = login(email, PASSWORD);
         assertEquals("ADMIN", login.path("user").path("role").asText());
+
+        json(post("/api/v1/auth/forgot-password"), Map.of("email", email), null).andExpect(status().isOk());
+        String resetToken = tokenFor(email, "reset-password");
+        String updatedPassword = "UpdatedPassword!2026";
+        json(post("/api/v1/auth/reset-password"), Map.of("token", resetToken, "newPassword", updatedPassword), null)
+                .andExpect(status().isOk());
+        json(post("/api/v1/auth/reset-password"), Map.of("token", resetToken, "newPassword", updatedPassword), null)
+                .andExpect(status().isBadRequest());
+        assertEquals("ADMIN", login(email, updatedPassword).path("user").path("role").asText());
     }
 
     @Test
@@ -165,6 +184,18 @@ class AccountOnboardingIntegrationTest {
                 "newPassword", PASSWORD), studentSession));
         studentSession = login(studentEmail, PASSWORD).path("accessToken").asText();
 
+        String invitedTeacher = "invited-teacher@account-lifecycle.example";
+        response(json(post("/api/v1/people/TEACHER"), Map.of("fullName", "Invited Teacher", "email", invitedTeacher,
+                "identifier", "EMP-02", "designation", "Lecturer", "departmentId", department,
+                "activationMethod", "EMAIL_INVITATION"), admin));
+        activateInvitation(invitedTeacher, "TEACHER");
+
+        String invitedStudent = "invited-student@account-lifecycle.example";
+        response(json(post("/api/v1/people/STUDENT"), Map.of("fullName", "Invited Student", "email", invitedStudent,
+                "identifier", "SCI-02", "admissionNumber", "ADM-002", "admissionDate", today.toString(),
+                "sectionId", section, "activationMethod", "EMAIL_INVITATION"), admin));
+        activateInvitation(invitedStudent, "STUDENT");
+
         var refresh = json(post("/api/v1/auth/login"), Map.of("email", teacherEmail, "password", PASSWORD), null)
                 .andExpect(status().isOk()).andReturn().getResponse().getCookie("attendiq_refresh");
         assertNotNull(refresh);
@@ -211,6 +242,40 @@ class AccountOnboardingIntegrationTest {
         json(post("/api/v1/people/PARENT").cookie(access, csrf), guardian, null).andExpect(status().isForbidden());
         json(post("/api/v1/people/PARENT").cookie(access, csrf).header("X-XSRF-TOKEN", csrf.getValue()), guardian, null)
                 .andExpect(status().isOk());
+    }
+
+    @Test
+    void attendanceNotificationEmailIsSentOnlyForCommittedEvents() throws Exception {
+        String email = "notifications@account-lifecycle.example";
+        register(email, "ACCOUNT-NOTIFICATIONS");
+        var transaction = new TransactionTemplate(transactions);
+        transaction.executeWithoutResult(status -> {
+            var user = users.findByEmailIgnoreCase(email).orElseThrow();
+            notifications.notifyUser(user, "ABSENCE_ALERT", "Rolled back attendance", "A draft alert", null, "draft");
+            status.setRollbackOnly();
+        });
+        transaction.executeWithoutResult(status -> {
+            var user = users.findByEmailIgnoreCase(email).orElseThrow();
+            notifications.notifyUser(user, "ABSENCE_ALERT", "Attendance alert", "A committed absence", null, "committed");
+        });
+
+        await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> {
+            var notificationsForRecipient = mail.messages.stream()
+                    .filter(message -> email.equals(message.getTo()[0]))
+                    .filter(message -> message.getSubject().startsWith("[AttendIQ]"))
+                    .toList();
+            assertEquals(1, notificationsForRecipient.size());
+            assertEquals("[AttendIQ] Attendance alert", notificationsForRecipient.get(0).getSubject());
+        });
+    }
+
+    private void activateInvitation(String email, String role) throws Exception {
+        assertFalse(users.findByEmailIgnoreCase(email).orElseThrow().isEnabled());
+        String token = tokenFor(email, "activate-account");
+        json(post("/api/v1/auth/activate-account"), Map.of("token", token, "password", PASSWORD), null)
+                .andExpect(status().isOk());
+        assertTrue(users.findByEmailIgnoreCase(email).orElseThrow().isEmailVerified());
+        assertEquals(role, login(email, PASSWORD).path("user").path("role").asText());
     }
 
     private long createSection(String name, long department, long semester, long course, String admin) throws Exception {

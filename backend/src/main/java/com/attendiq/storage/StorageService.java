@@ -6,14 +6,19 @@ import com.attendiq.common.ResourceNotFoundException;
 import com.attendiq.config.AttendIQProperties;
 import com.attendiq.institution.Institution;
 import com.attendiq.user.User;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
 import java.net.URI;
+import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -38,21 +43,25 @@ import javax.crypto.spec.SecretKeySpec;
 @Service
 public class StorageService {
 
+    private static final Logger log = LoggerFactory.getLogger(StorageService.class);
     private static final long MAX_FILE_BYTES = 10L * 1024 * 1024;
     private static final Set<String> ALLOWED_EXTENSIONS = Set.of("jpg", "jpeg", "png", "pdf");
     private static final DateTimeFormatter AMZ_DATE = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'").withZone(ZoneOffset.UTC);
     private static final DateTimeFormatter SHORT_DATE = DateTimeFormatter.ofPattern("yyyyMMdd").withZone(ZoneOffset.UTC);
+    private static final String EMPTY_BODY_HASH = CryptoUtil.sha256Hex(new byte[0]);
 
     private final AttendIQProperties.Storage storageConfig;
+    private final boolean demoMode;
     private final Path rootDir;
     private final AttachmentRepository attachmentRepository;
     private final HttpClient httpClient;
 
     public StorageService(AttendIQProperties properties, AttachmentRepository attachmentRepository) {
         this.storageConfig = properties.getStorage();
+        this.demoMode = properties.isDemoMode();
         this.rootDir = Paths.get(this.storageConfig.getPath()).toAbsolutePath().normalize();
         this.attachmentRepository = attachmentRepository;
-        this.httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
+        this.httpClient = isS3Mode() ? HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build() : null;
         if (isS3Mode()) {
             if (isBlank(storageConfig.getEndpoint()) || isBlank(storageConfig.getBucket())
                     || isBlank(storageConfig.getAccessKey()) || isBlank(storageConfig.getSecretKey())) {
@@ -70,8 +79,8 @@ public class StorageService {
     public record StoredFileResult(Attachment attachment, boolean duplicateHashExists, byte[] bytes) {}
 
     public StoredFileResult storeExcuseDocument(MultipartFile file, Institution institution, User owner, int retentionDays) {
-        if (isDisabledMode()) {
-            throw new BusinessException("Document uploads are disabled until persistent cloud object storage is configured.", HttpStatus.SERVICE_UNAVAILABLE);
+        if (isDisabledMode() || !storageConfig.isUploadsEnabled()) {
+            throw new BusinessException("Document uploads are currently unavailable.", HttpStatus.SERVICE_UNAVAILABLE);
         }
         if (file == null || file.isEmpty()) {
             throw new BusinessException("Document file is required.");
@@ -112,6 +121,17 @@ public class StorageService {
                 throw new IllegalStateException("Failed to write attachment to private storage", e);
             }
         }
+        boolean synchronizedTransaction = TransactionSynchronizationManager.isSynchronizationActive();
+        if (synchronizedTransaction) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCompletion(int status) {
+                    if (status == STATUS_ROLLED_BACK) {
+                        removeUnrecordedUpload(storageKey);
+                    }
+                }
+            });
+        }
 
         Attachment att = new Attachment();
         att.setInstitution(institution);
@@ -123,14 +143,22 @@ public class StorageService {
         att.setSha256Hash(sha256);
         att.setPurpose("EXCUSE_DOCUMENT");
         att.setRetentionUntil(Instant.now().plus(retentionDays, ChronoUnit.DAYS));
-        att = attachmentRepository.save(att);
-
-        return new StoredFileResult(att, duplicate, bytes);
+        try {
+            return new StoredFileResult(attachmentRepository.save(att), duplicate, bytes);
+        } catch (RuntimeException ex) {
+            if (!synchronizedTransaction) {
+                removeUnrecordedUpload(storageKey);
+            }
+            throw ex;
+        }
     }
 
     public byte[] loadBytes(Attachment attachment) {
         if (isDisabledMode()) {
             throw new ResourceNotFoundException("Stored attachment file unavailable without persistent storage.");
+        }
+        if (attachment.isExpired(Instant.now())) {
+            throw new ResourceNotFoundException("Stored attachment has expired.");
         }
         if (isS3Mode()) {
             return getS3Object(attachment.getStorageKey());
@@ -148,10 +176,18 @@ public class StorageService {
 
     @Transactional
     public void deleteAttachment(Attachment attachment) {
+        if (isDisabledMode()) {
+            throw new BusinessException("Document storage is currently unavailable.", HttpStatus.SERVICE_UNAVAILABLE);
+        }
+        removeStoredObject(attachment.getStorageKey());
+        attachmentRepository.deleteWithOcrResults(attachment);
+    }
+
+    private void removeStoredObject(String storageKey) {
         if (isS3Mode()) {
-            deleteS3Object(attachment.getStorageKey());
-        } else if (!isDisabledMode()) {
-            Path targetPath = rootDir.resolve(attachment.getStorageKey()).normalize();
+            deleteS3Object(storageKey);
+        } else {
+            Path targetPath = rootDir.resolve(storageKey).normalize();
             if (targetPath.startsWith(rootDir)) {
                 try {
                     Files.deleteIfExists(targetPath);
@@ -160,31 +196,41 @@ public class StorageService {
                 }
             }
         }
-        attachmentRepository.delete(attachment);
     }
 
-    @Scheduled(cron = "0 30 3 * * *")
-    @Transactional
+    private void removeUnrecordedUpload(String storageKey) {
+        try {
+            removeStoredObject(storageKey);
+        } catch (RuntimeException ex) {
+            log.warn("Could not remove an unrecorded document upload ({})", ex.getClass().getSimpleName());
+        }
+    }
+
+    @Scheduled(fixedDelayString = "PT1H", initialDelayString = "PT1M")
     public int purgeExpiredAttachments() {
+        if (isDisabledMode()) {
+            return 0;
+        }
         List<Attachment> expired = attachmentRepository.findByRetentionUntilBefore(Instant.now());
         int purged = 0;
         for (Attachment attachment : expired) {
             try {
                 deleteAttachment(attachment);
                 purged++;
-            } catch (RuntimeException ignored) {
-                // Retry next retention cycle if storage backend is temporarily unreachable
+            } catch (RuntimeException ex) {
+                log.warn("Expired attachment {} remains queued after cleanup failed ({})",
+                        attachment.getId(), ex.getClass().getSimpleName());
             }
         }
         return purged;
     }
 
     private boolean isS3Mode() {
-        return "s3".equalsIgnoreCase(storageConfig.getType());
+        return !demoMode && "s3".equalsIgnoreCase(storageConfig.getType());
     }
 
     private boolean isDisabledMode() {
-        return "disabled".equalsIgnoreCase(storageConfig.getType());
+        return demoMode || "disabled".equalsIgnoreCase(storageConfig.getType());
     }
 
     private static boolean isBlank(String value) {
@@ -209,8 +255,7 @@ public class StorageService {
     private byte[] getS3Object(String key) {
         try {
             URI uri = s3ObjectUri(key);
-            String emptyHash = CryptoUtil.sha256Hex(new byte[0]);
-            HttpRequest.Builder req = signS3Request("GET", uri, emptyHash, null);
+            HttpRequest.Builder req = signS3Request("GET", uri, EMPTY_BODY_HASH, null);
             HttpResponse<byte[]> res = httpClient.send(req.GET().build(), HttpResponse.BodyHandlers.ofByteArray());
             if (res.statusCode() == 404) {
                 throw new ResourceNotFoundException("Stored attachment file not found.");
@@ -228,9 +273,27 @@ public class StorageService {
     private void deleteS3Object(String key) {
         try {
             URI uri = s3ObjectUri(key);
-            String emptyHash = CryptoUtil.sha256Hex(new byte[0]);
-            HttpRequest.Builder req = signS3Request("DELETE", uri, emptyHash, null);
-            HttpResponse<byte[]> res = httpClient.send(req.DELETE().build(), HttpResponse.BodyHandlers.ofByteArray());
+            HttpRequest head = signS3Request("HEAD", uri, EMPTY_BODY_HASH, null)
+                    .method("HEAD", HttpRequest.BodyPublishers.noBody()).build();
+            HttpResponse<Void> metadata = httpClient.send(head, HttpResponse.BodyHandlers.discarding());
+            if (metadata.statusCode() == 404) {
+                return;
+            }
+            if (metadata.statusCode() < 200 || metadata.statusCode() >= 300) {
+                throw new IllegalStateException("S3 object metadata lookup failed with status " + metadata.statusCode());
+            }
+            // Backblaze always versions objects. A DELETE without a version only hides the object.
+            String version = metadata.headers().firstValue("x-amz-version-id").orElse("");
+            if (version.isBlank() && uri.getHost().endsWith(".backblazeb2.com")) {
+                throw new IllegalStateException("Backblaze object metadata did not include a version ID");
+            }
+            if (!version.isBlank()) {
+                String encodedVersion = URLEncoder.encode(version, StandardCharsets.UTF_8)
+                        .replace("+", "%20").replace("*", "%2A").replace("%7E", "~");
+                uri = URI.create(uri + "?versionId=" + encodedVersion);
+            }
+            HttpRequest.Builder req = signS3Request("DELETE", uri, EMPTY_BODY_HASH, null);
+            HttpResponse<Void> res = httpClient.send(req.DELETE().build(), HttpResponse.BodyHandlers.discarding());
             if (res.statusCode() != 404 && (res.statusCode() < 200 || res.statusCode() >= 300)) {
                 throw new IllegalStateException("S3 object deletion failed with status " + res.statusCode());
             }
@@ -254,7 +317,8 @@ public class StorageService {
         String host = uri.getPort() > 0 ? uri.getHost() + ":" + uri.getPort() : uri.getHost();
         String canonicalHeaders = "host:" + host + "\nx-amz-content-sha256:" + payloadHash + "\nx-amz-date:" + amzDate + "\n";
         String signedHeaders = "host;x-amz-content-sha256;x-amz-date";
-        String canonicalRequest = method + "\n" + uri.getRawPath() + "\n\n" + canonicalHeaders + "\n" + signedHeaders + "\n" + payloadHash;
+        String query = uri.getRawQuery() == null ? "" : uri.getRawQuery();
+        String canonicalRequest = method + "\n" + uri.getRawPath() + "\n" + query + "\n" + canonicalHeaders + "\n" + signedHeaders + "\n" + payloadHash;
         String scope = shortDate + "/" + region + "/s3/aws4_request";
         String stringToSign = "AWS4-HMAC-SHA256\n" + amzDate + "\n" + scope + "\n" + CryptoUtil.sha256Hex(canonicalRequest.getBytes(StandardCharsets.UTF_8));
         byte[] signingKey = deriveSigV4Key(storageConfig.getSecretKey(), shortDate, region, "s3");

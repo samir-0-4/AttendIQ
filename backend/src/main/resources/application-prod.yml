@@ -21,7 +21,8 @@ attendiq:
     url: ${AI_SERVICE_URL}
     token: ${AI_SERVICE_TOKEN}
   storage:
-    type: ${STORAGE_TYPE:local}
+    type: ${STORAGE_TYPE:disabled}
+    uploads-enabled: ${STORAGE_UPLOADS_ENABLED:false}
     path: ${STORAGE_PATH:./storage}
     endpoint: ${STORAGE_ENDPOINT:}
     bucket: ${STORAGE_BUCKET:}

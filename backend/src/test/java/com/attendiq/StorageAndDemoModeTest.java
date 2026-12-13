@@ -2,6 +2,8 @@ package com.attendiq;
 
 import com.attendiq.config.AttendIQProperties;
 import com.attendiq.config.ProductionConfigValidator;
+import com.attendiq.common.BusinessException;
+import com.attendiq.common.ResourceNotFoundException;
 import com.attendiq.institution.Institution;
 import com.attendiq.storage.Attachment;
 import com.attendiq.storage.AttachmentRepository;
@@ -28,6 +30,7 @@ class StorageAndDemoModeTest {
     @Test
     void s3CompatibleStorageSupportsSignedPutGetAndDeleteAndRetentionCleanup() throws Exception {
         Map<String, byte[]> bucket = new ConcurrentHashMap<>();
+        String versionId = "b2+version/=?*~";
         HttpServer s3Server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         s3Server.createContext("/attendiq-test/", exchange -> {
             String key = exchange.getRequestURI().getPath();
@@ -52,9 +55,21 @@ class StorageAndDemoModeTest {
                         exchange.getResponseBody().write(body);
                     }
                 }
+                case "HEAD" -> {
+                    if (bucket.containsKey(key)) {
+                        exchange.getResponseHeaders().set("x-amz-version-id", versionId);
+                        exchange.sendResponseHeaders(200, -1);
+                    } else {
+                        exchange.sendResponseHeaders(404, -1);
+                    }
+                }
                 case "DELETE" -> {
-                    bucket.remove(key);
-                    exchange.sendResponseHeaders(204, -1);
+                    if ("versionId=b2%2Bversion%2F%3D%3F%2A~".equals(exchange.getRequestURI().getRawQuery())) {
+                        bucket.remove(key);
+                        exchange.sendResponseHeaders(204, -1);
+                    } else {
+                        exchange.sendResponseHeaders(400, -1);
+                    }
                 }
                 default -> exchange.sendResponseHeaders(405, -1);
             }
@@ -81,12 +96,19 @@ class StorageAndDemoModeTest {
             byte[] png = new byte[]{(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3};
             MockMultipartFile file = new MockMultipartFile("document", "note.png", "image/png", png);
 
+            props.getStorage().setUploadsEnabled(false);
+            assertThrows(BusinessException.class, () -> service.storeExcuseDocument(file, inst, owner, 30));
+            assertTrue(bucket.isEmpty());
+            props.getStorage().setUploadsEnabled(true);
             var stored = service.storeExcuseDocument(file, inst, owner, 30);
-            assertArrayEquals(png, service.loadBytes(stored.attachment()));
+            StorageService restarted = new StorageService(props, repo);
+            assertArrayEquals(png, restarted.loadBytes(stored.attachment()));
             assertEquals(1, bucket.size());
 
+            stored.attachment().setRetentionUntil(Instant.now().minusSeconds(1));
+            assertThrows(ResourceNotFoundException.class, () -> restarted.loadBytes(stored.attachment()));
             when(repo.findByRetentionUntilBefore(any(Instant.class))).thenReturn(List.of(stored.attachment()));
-            int purged = service.purgeExpiredAttachments();
+            int purged = restarted.purgeExpiredAttachments();
             assertEquals(1, purged);
             assertTrue(bucket.isEmpty());
         } finally {
@@ -100,6 +122,20 @@ class StorageAndDemoModeTest {
         props.getStorage().setType("s3");
         AttachmentRepository repo = mock(AttachmentRepository.class);
         assertThrows(IllegalStateException.class, () -> new StorageService(props, repo));
+    }
+
+    @Test
+    void demoCannotUseConfiguredStorageOrCleanUpExternalFiles() {
+        AttendIQProperties props = new AttendIQProperties();
+        props.setDemoMode(true);
+        props.getStorage().setType("s3");
+        AttachmentRepository repo = mock(AttachmentRepository.class);
+        StorageService service = new StorageService(props, repo);
+
+        assertThrows(BusinessException.class, () -> service.storeExcuseDocument(null, null, null, 30));
+        assertThrows(BusinessException.class, () -> service.deleteAttachment(new Attachment()));
+        assertEquals(0, service.purgeExpiredAttachments());
+        verifyNoInteractions(repo);
     }
 
     @Test

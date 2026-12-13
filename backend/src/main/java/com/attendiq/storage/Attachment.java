@@ -64,5 +64,6 @@ public class Attachment {
     public void setPurpose(String purpose) { this.purpose = purpose; }
     public Instant getRetentionUntil() { return retentionUntil; }
     public void setRetentionUntil(Instant retentionUntil) { this.retentionUntil = retentionUntil; }
+    public boolean isExpired(Instant now) { return retentionUntil != null && !retentionUntil.isAfter(now); }
     public Instant getCreatedAt() { return createdAt; }
 }

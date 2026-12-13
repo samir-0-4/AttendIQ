@@ -2,6 +2,7 @@ package com.attendiq.audit;
 
 import com.attendiq.common.ApiResponse;
 import com.attendiq.common.PageResponse;
+import com.attendiq.config.AttendIQProperties;
 import com.attendiq.security.SecurityUtils;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -16,9 +17,11 @@ import java.time.Instant;
 public class AuditController {
 
     private final AuditLogRepository auditLogRepository;
+    private final AttendIQProperties properties;
 
-    public AuditController(AuditLogRepository auditLogRepository) {
+    public AuditController(AuditLogRepository auditLogRepository, AttendIQProperties properties) {
         this.auditLogRepository = auditLogRepository;
+        this.properties = properties;
     }
 
     public record AuditLogDto(
@@ -40,8 +43,11 @@ public class AuditController {
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "25") int size
     ) {
-        Long instId = SecurityUtils.currentInstitutionId();
         PageRequest pageable = PageRequest.of(Math.max(0, page), Math.min(100, Math.max(1, size)));
+        if (properties.isDemoMode()) {
+            return ApiResponse.ok("Audit activity is private in the public demo.", PageResponse.from(Page.empty(pageable)));
+        }
+        Long instId = SecurityUtils.currentInstitutionId();
         Page<AuditLog> result = (action != null && !action.isBlank())
                 ? auditLogRepository.findByInstitutionIdAndActionContainingIgnoreCaseOrderByCreatedAtDesc(instId, action.trim(), pageable)
                 : auditLogRepository.findByInstitutionIdOrderByCreatedAtDesc(instId, pageable);

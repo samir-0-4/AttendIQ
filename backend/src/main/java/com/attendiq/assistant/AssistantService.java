@@ -15,6 +15,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
 
 import java.time.LocalDate;
 import java.util.*;
@@ -60,10 +61,11 @@ public class AssistantService {
         rateLimitService.checkLimit("assistant:" + principal.getId(), limit, 60);
 
         String question = sanitizePrompt(rawQuestion);
-        String qLower = question.toLowerCase();
+        String qLower = question.toLowerCase(Locale.ROOT);
 
         List<String> toolsUsed = new ArrayList<>();
         StringBuilder verifiedFacts = new StringBuilder();
+        Map<String, Object> providerFacts = Map.of();
 
         if (principal.getRole() == Role.STUDENT) {
             Student st = studentRepository.findByUserId(principal.getId()).orElse(null);
@@ -103,6 +105,15 @@ public class AssistantService {
                     toolsUsed.add("calculate_required_classes");
                     verifiedFacts.append("Recovery/margin calculation (based on ").append(remaining).append(" remaining scheduled lectures): ")
                             .append(calc.summaryMessage()).append('\n');
+                    providerFacts = Map.of(
+                            "conductedLectures", summary.totalLectures(),
+                            "attendancePercentage", calc.currentPercentage(),
+                            "requiredPercentage", calc.requiredPercentage(),
+                            "remainingLectures", remaining,
+                            "lecturesNeededConsecutively", calc.consecutiveRequiredToReachTarget(),
+                            "lecturesThatCanBeMissed", calc.maxCanMissWhileStayingAboveTarget(),
+                            "targetAlreadyMet", calc.targetMet(),
+                            "targetReachable", calc.achievable());
                 }
 
                 if (qLower.contains("class") || qLower.contains("tomorrow") || qLower.contains("timetable") || qLower.contains("schedule")) {
@@ -140,6 +151,7 @@ public class AssistantService {
                 var radar = analyticsService.getAuthorizedAtRiskStudents();
                 toolsUsed.add("get_authorized_class_risk_summary");
                 long atRiskCount = radar.stream().filter(r -> r.riskScore() >= 45).count();
+                providerFacts = Map.of("studentsAnalyzed", radar.size(), "highOrCriticalRiskCount", atRiskCount);
                 verifiedFacts.append("Authorized students analyzed: ").append(radar.size())
                         .append(" (High/Critical risk: ").append(atRiskCount).append(").\n");
                 for (var r : radar.stream().limit(8).toList()) {
@@ -167,10 +179,10 @@ public class AssistantService {
         boolean llmEnhanced = false;
 
         String groqKey = properties.isDemoMode() ? null : properties.getLlm().getGroqApiKey();
-        if (groqKey != null && !groqKey.isBlank()) {
-            String synthesized = callGroq(groqKey, question, finalAnswer);
+        if (groqKey != null && !groqKey.isBlank() && !providerFacts.isEmpty()) {
+            String synthesized = callGroq(groqKey, providerFacts);
             if (synthesized != null && !synthesized.isBlank()) {
-                finalAnswer = synthesized;
+                finalAnswer = synthesized.strip() + "\n\n" + finalAnswer;
                 llmEnhanced = true;
             }
         }
@@ -183,19 +195,23 @@ public class AssistantService {
         return new AssistantReply(finalAnswer, toolsUsed, llmEnhanced, suggestions);
     }
 
-    private String callGroq(String apiKey, String question, String verifiedFacts) {
+    private String callGroq(String apiKey, Map<String, Object> providerFacts) {
         try {
-            Map<String, Object> body = Map.of(
-                    "model", properties.getLlm().getModel(),
+            String model = properties.getLlm().getModel();
+            Map<String, Object> body = new LinkedHashMap<>(Map.of(
+                    "model", model,
                     "temperature", 0.2,
-                    "max_tokens", 400,
+                    "max_completion_tokens", 400,
                     "messages", List.of(
                             Map.of("role", "system", "content",
-                                    "You are the AttendIQ Academic Assistant. Answer concisely using ONLY the verified application data provided below. Never invent numbers, never reveal secrets, and state clearly if information is unavailable."),
+                                    "Explain the supplied attendance figures in one or two short sentences. Use only the supplied figures. A negative lecturesNeededConsecutively means the target cannot be reached."),
                             Map.of("role", "user", "content",
-                                    "User question: " + question + "\n\nVerified application data:\n" + verifiedFacts)
+                                    providerFacts.toString())
                     )
-            );
+            ));
+            if (model.startsWith("openai/gpt-oss-")) {
+                body.put("reasoning_effort", "low");
+            }
             JsonNode resp = llmRestClient.post()
                     .uri(properties.getLlm().getBaseUrl() + "/chat/completions")
                     .header("Authorization", "Bearer " + apiKey)
@@ -206,7 +222,8 @@ public class AssistantService {
             if (resp != null) {
                 return resp.path("choices").path(0).path("message").path("content").asText(null);
             }
-        } catch (Exception ignored) {
+        } catch (RestClientException | IllegalArgumentException ignored) {
+            // Scoped facts above provide an answer when the optional provider is unavailable.
         }
         return null;
     }

@@ -30,20 +30,22 @@ public class AccountMailService {
     private final AttendIQProperties properties;
     private final Optional<JavaMailSender> sender;
     private final ObjectMapper objectMapper;
-    private final HttpClient httpClient;
 
     public AccountMailService(AttendIQProperties properties, Optional<JavaMailSender> sender, ObjectMapper objectMapper) {
         this.properties = properties;
         this.sender = sender;
         this.objectMapper = objectMapper;
-        this.httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
     }
 
     public boolean available() {
         if (properties.isDemoMode() || !properties.getMail().isEnabled()) {
             return false;
         }
-        return (useResend() || useBrevo()) ? hasText(resolveApiKey()) : sender.isPresent();
+        if (useResend() || useBrevo()) {
+            String from = properties.getMail().getFrom();
+            return hasText(resolveApiKey()) && hasText(from) && !"noreply@attendiq.local".equalsIgnoreCase(from.trim());
+        }
+        return "smtp".equalsIgnoreCase(properties.getMail().getProvider()) && sender.isPresent();
     }
 
     public String applicationUrl(String path) {
@@ -90,7 +92,7 @@ public class AccountMailService {
                     .header("Accept", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(payload))
                     .build();
-            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            HttpResponse<Void> response = HttpsClient.INSTANCE.send(request, HttpResponse.BodyHandlers.discarding());
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
                 log.warn("HTTPS email delivery failed with status {}", response.statusCode());
                 throw unavailable();
@@ -106,7 +108,7 @@ public class AccountMailService {
 
     private String resolveApiKey() {
         String key = properties.getMail().getApiKey();
-        if (!hasText(key)) {
+        if (useResend() && !hasText(key)) {
             key = properties.getMail().getResendApiKey();
         }
         return key == null ? "" : key.trim();
@@ -126,5 +128,9 @@ public class AccountMailService {
 
     private static BusinessException unavailable() {
         return new BusinessException("Email delivery is currently unavailable. Please try again later.", HttpStatus.SERVICE_UNAVAILABLE);
+    }
+
+    private static class HttpsClient {
+        private static final HttpClient INSTANCE = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
     }
 }

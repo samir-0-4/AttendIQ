@@ -1,22 +1,19 @@
 package com.attendiq.notification;
 
-import com.attendiq.config.AttendIQProperties;
+import com.attendiq.auth.AccountMailService;
 import com.attendiq.user.User;
 import com.attendiq.user.UserRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.PageRequest;
-import org.springframework.mail.SimpleMailMessage;
-import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
-import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 
 @Service
 public class NotificationService {
@@ -27,21 +24,21 @@ public class NotificationService {
     private final NotificationPreferenceRepository preferenceRepository;
     private final UserRepository userRepository;
     private final SimpMessagingTemplate messagingTemplate;
-    private final Optional<JavaMailSender> mailSender;
-    private final AttendIQProperties properties;
+    private final ApplicationEventPublisher events;
+    private final AccountMailService mail;
 
     public NotificationService(NotificationRepository notificationRepository,
                                NotificationPreferenceRepository preferenceRepository,
                                UserRepository userRepository,
                                SimpMessagingTemplate messagingTemplate,
-                               Optional<JavaMailSender> mailSender,
-                               AttendIQProperties properties) {
+                               ApplicationEventPublisher events,
+                               AccountMailService mail) {
         this.notificationRepository = notificationRepository;
         this.preferenceRepository = preferenceRepository;
         this.userRepository = userRepository;
         this.messagingTemplate = messagingTemplate;
-        this.mailSender = mailSender;
-        this.properties = properties;
+        this.events = events;
+        this.mail = mail;
     }
 
     @Transactional
@@ -86,8 +83,8 @@ public class NotificationService {
             }
         }
 
-        if (allowEmail) {
-            sendEmailAsync(user.getEmail(), title, message);
+        if (allowEmail && user.isEmailVerified() && user.isEnabled() && !user.isArchived() && mail.available()) {
+            events.publishEvent(new NotificationEmailDelivery.Request(user.getEmail(), title, message));
         }
     }
 
@@ -98,26 +95,6 @@ public class NotificationService {
         for (User u : users) {
             if ("ALL".equalsIgnoreCase(targetRole) || u.getRole().name().equalsIgnoreCase(targetRole)) {
                 notifyUser(u, category, title, message, linkUrl, null);
-            }
-        }
-    }
-
-    @Async
-    public void sendEmailAsync(String to, String subject, String body) {
-        if (!properties.getMail().isEnabled() || mailSender.isEmpty() || to == null || to.isBlank()) {
-            return;
-        }
-        for (int attempt = 1; attempt <= 2; attempt++) {
-            try {
-                SimpleMailMessage msg = new SimpleMailMessage();
-                msg.setFrom(properties.getMail().getFrom());
-                msg.setTo(to);
-                msg.setSubject("[AttendIQ] " + subject);
-                msg.setText(body);
-                mailSender.get().send(msg);
-                return;
-            } catch (Exception ex) {
-                log.warn("Email send attempt {} failed for {}: {}", attempt, to, ex.getMessage());
             }
         }
     }
