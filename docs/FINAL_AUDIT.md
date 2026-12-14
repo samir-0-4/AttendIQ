@@ -1,13 +1,13 @@
 # AttendIQ Final Production Readiness Audit
 
 **Audit Date:** 2026-12-14  
-**Branch:** `v2-development`  
+**Branch:** `main` (merged from `v2-development` via PR #1; `v2.0.0` release candidate)  
 
 ---
 
 ## 1. Continuation checkpoint
 
-Both live environments—[production portal](https://attendiq-eight.vercel.app) (`attendiq-backend`, Neon `main`) and [public demo](https://attendiq-demo-six.vercel.app) (`attendiq-demo-backend`, Neon `demo`)—run on the strict **₹0/month** stack alongside shared Render FastAPI inference (`attendiq-ai-service`, `yunet_sface_onnx_v1`, `REAL`).
+Both live environments—[production portal](https://attendiq-eight.vercel.app) (`attendiq-backend`, Neon `main`) and [public demo](https://attendiq-demo-six.vercel.app) (`attendiq-demo-backend`, Neon `demo`)—run on the strict **₹0/month** stack alongside shared Render FastAPI inference (`attendiq-ai-service`, `yunet_sface_onnx_v1`, `REAL`). All three Render services and GitHub default branch now track **`main`**, with legacy RollWise V1 preserved on `legacy-rollwise-v1`.
 
 Latest local verification after biometric & policy hardening (`V5__restrict_automatic_biometric_attendance.sql`):
 - **Backend (`mvn -f backend/pom.xml -o test`):** **48/48 passed** (`0` failures, `0` skipped), including `BiometricSecurityIntegrationTest` (default policy restriction, consent/enrollment enforcement, challenge single-use & expiry, cross-tenant/cross-student isolation, duplicate `409` blocking, template deletion, and consent revocation). Earlier SSL/TLS `APP_ENV=prod` suite also passed `22/22` against Neon `staging` PG 16.

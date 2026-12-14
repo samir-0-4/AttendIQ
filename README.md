@@ -1,8 +1,8 @@
-# AttendIQ
+# AttendIQ (v2.0.0)
 
 **Intelligent Attendance. Smarter Education.**
 
-AttendIQ is a multi-institution attendance platform evolved from the legacy `RollWise` Servlet/JSP project. It supports lecture-session attendance, signed QR check-ins, consent-gated face verification, attendance recovery planning, risk forecasting, and role-based analytics.
+AttendIQ (`main` branch, released `v2.0.0`) is a multi-institution attendance platform evolved from the legacy `RollWise` Servlet/JSP project (preserved on the `legacy-rollwise-v1` backup branch). It supports lecture-session attendance, signed QR check-ins, consent-gated face verification, attendance recovery planning, risk forecasting, and role-based analytics.
 
 ---
 

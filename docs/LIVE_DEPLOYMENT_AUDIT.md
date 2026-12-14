@@ -1,6 +1,6 @@
 # AttendIQ Live Deployment Audit
 
-14 December 2026 · `v2-development`
+14 December 2026 · `main` (`AttendIQ v2.0.0`)
 
 ## Targets
 
@@ -10,7 +10,7 @@
 | Public demo | [attendiq-demo-six.vercel.app](https://attendiq-demo-six.vercel.app) | [Demo health](https://attendiq-demo-backend.onrender.com/actuator/health) | `demo` |
 | Shared inference | | [AI service health](https://attendiq-ai-service.onrender.com/health) | |
 
-The source branch is [v2-development](https://github.com/samir-0-4/RollWise/tree/v2-development). Both Render backends and the FastAPI AI service redeploy automatically from `v2-development`, and both Vercel apps deploy the tested `frontend` bundle.
+The production branch is [main](https://github.com/samir-0-4/RollWise/tree/main) (merged from `v2-development` via PR #1, with legacy RollWise V1 backed up on `legacy-rollwise-v1`). Both Render backends and the FastAPI AI service automatically deploy from `main`, and both Vercel frontends deploy directly from the checked-out `main` `frontend/` workspace via Vercel CLI.
 
 ## Release changes
 
@@ -39,7 +39,7 @@ Brevo uses a verified `MAIL_FROM`, `MAIL_PROVIDER=brevo`, `MAIL_API_KEY`, and `M
 - **Frontend (`npm run lint && npm test -- --run && npm run build`):** ESLint clean, **15/15 Vitest passed**, production PWA built.
 - **AI Service (`ruff check && MODELS_DIR=models pytest`):** Ruff clean, **8/8 passed** using real `YuNet + SFace` ONNX models (`face_match_threshold=0.45`).
 - **Playwright Full-Stack E2E (Empty PostgreSQL 14 + SMTP + FastAPI ONNX + Spring Boot + Vite):** **5 passed, 3 viewport-filtered skips, 0 failed** across `desktop-chrome` and `mobile-chrome`, including `biometric-webcam.spec.ts` (`--use-file-for-fake-video-capture` Y4M) and full browser Password Reset (`Forgot -> Reset -> replay 400 -> login`).
-- **Production Integration (`attendiq-eight.vercel.app`, `ATQ-TEST`):** Verified end-to-end Admin registration via Brevo inbox link, Campus Setup Wizard, Teacher/Student/Parent activations, Manual/QR/Excel attendance + cancelled lecture handling, `100.0%` calculation parity, Groq AI assistant, Backblaze B2 upload/OCR/delete -> `404`, and isolated Demo security boundaries. Live post-push redeploy verification and natural 16-minute idle cold-start verification follow immediately upon pushing to `v2-development`.
+- **Production Integration (`attendiq-eight.vercel.app`, `ATQ-TEST` & Demo `attendiq-demo-six.vercel.app`):** Verified end-to-end Admin registration via Brevo inbox link, Campus Setup Wizard, Teacher/Student/Parent activations & `AUTH_PASSWORD_RESET` completions, Manual/QR/Excel attendance + cancelled lecture handling, `100.0%` calculation parity, Groq AI assistant, Backblaze B2 upload/OCR/delete -> `0` rows remaining, Flyway `V1`–`V5` (`automatic_biometric_checkin_enabled=false`), natural Render idle cold-start recoveries (`110.7s` prod / `104.3s` demo), `attendiq-ai-service` `healthy`, and strict Demo isolation (`change-password` `403`, `llmEnhanced: false`, `registration-status` `available: false`).
 
 ## Consented webcam verification
 

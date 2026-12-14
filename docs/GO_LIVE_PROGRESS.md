@@ -1,11 +1,13 @@
 # AttendIQ Go-Live Progress
 
 **Updated:** 2026-12-14  
-**Branch:** `v2-development`  
+**Branch:** `main` (default branch; merged from `v2-development` via PR #1)  
 
 ## Current release checkpoint
 
 | Item | State | Evidence or dependency |
+| --- | --- | --- |
+| Branch finalization & Render branch switch | Completed | Backed up `master` (`4fc741d`) to `legacy-rollwise-v1`, created `main`, merged `v2-development` (`d1ec1d1`) via PR #1 (`bf79f64`), set `main` as default GitHub branch with updated metadata/12 topics, and switched all 3 Render services (`attendiq-ai-service`, `attendiq-backend`, `attendiq-demo-backend`) to deploy from `main`. Vercel `attendiq` & `attendiq-demo` deploy cleanly via CLI from `main` (no GitHub App link configured on workspace). |
 | --- | --- | --- |
 | Biometric consent & `HEAD_RIGHT` fix + `V5` policy gate | Completed & Local Verified | Root-caused consent state missing on `/student/checkin` (`GET /recognition/consent`) + un-mirrored `<video>` + pre-click challenge instruction + bbox-shift liveness + loose Haar eye boxes. Updated `face_engine.py` (YuNet landmark yaw ratio, tight pupil depth, centroid SFace match @ `0.45`), added `V5__restrict_automatic_biometric_attendance.sql` (default `automatic_biometric_checkin_enabled=false`), guided `-scale-x-100` capture UX, backend `48/48`, frontend `15/15` + ESLint + Vite build, AI `8/8` real ONNX + Ruff, Playwright full-stack E2E `5 passed / 3 skipped / 0 failed` (including simulated Chromium Y4M webcam suite) |
 | Brevo production email | Live & Verified | `attendiq-prod` (`MAIL_PROVIDER=brevo`, `MAIL_ENABLED=true`, verified sender); `9/9` transactional emails delivered (`0` bounces) including institution verification, Teacher/Student/Parent activations, password reset delivered/opened, and notifications. Disabled on isolated demo |
@@ -13,7 +15,7 @@
 | Groq Free AI assistant | Live & Verified | Configured `openai/gpt-oss-20b` on production Render backend only; student/teacher metric queries returned `llmEnhanced=true`; timetable/excuse privacy queries stayed deterministic (`llmEnhanced=false`). Demo backend stays deterministic |
 | Production Institution (`ATQ-TEST`) | Live & Verified | Full 9-step onboarding wizard, Teacher/Student/Parent account activations, manual attendance (`PRESENT`), rotating QR (`LATE`), Excel import + QR guard, cancelled future lecture exclusion, `100.0%` calculation parity across dashboards & calculator |
 | Physical human webcam vs simulated webcam | Separated & Documented | Simulated Chromium `--use-file-for-fake-video-capture` Y4M suite verified all 4 challenges (`BLINK`, `HEAD_LEFT`, `HEAD_RIGHT`, `BLINK_AND_TURN`), static/slide/frozen/poor-quality/multi-face/imposter/wrong-direction rejections, duplicate `409`, Teacher Classroom Photo, template deletion & revocation against real YuNet+SFace ONNX. Because clean HD pre-recorded video replay can fool passive 2D webcams, `V5` restricts automatic 2D biometric self-check-in by default; physical human webcam confirmation on production awaits user re-test if enabled for an authorized lecture |
-| Final redeploy & cold-start check | Pending post-push deploy | Committing & pushing changes, verifying CI + Render (`attendiq-backend`, `attendiq-ai-service`) + Vercel (`attendiq-eight.vercel.app`, `attendiq-demo-six.vercel.app`), verifying `V5` restriction live & running natural 16-minute Render idle cold-start login verification |
+| Final redeploy & cold-start check | Live & Verified | Post-merge production checks confirmed `attendiq-backend` natural cold-start boot (`110.697s` / `113.699s`), `attendiq-demo-backend` natural cold-start boot (`104.304s` / `107.26s`), `GET /api/v1/readiness` `UP`, `/api/v1/auth/registration-status` `available: true`, Neon `main` Flyway `V1`–`V5` (`automatic_biometric_checkin_enabled=false`, `attachments` count `0`), `attendiq-ai-service` `healthy`, and strict Demo isolation (`student`/`admin` `200`, password change `403`, `llmEnhanced: false`, `registration-status` `false`). |
 
 ## Deployment history
 
