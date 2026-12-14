@@ -1,0 +1,28 @@
+spring:
+  datasource:
+    url: jdbc:h2:mem:attendiq_test;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH;DB_CLOSE_DELAY=-1
+    driver-class-name: org.h2.Driver
+    username: sa
+    password:
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.H2Dialect
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+
+attendiq:
+  jwt:
+    secret: test-secret-key-at-least-64-characters-long-for-hs512-signing-tests
+  biometric:
+    encryption-key: test-32-byte-biometric-aes-key!!
+  ai-service:
+    url: http://localhost:19999
+    token: test-ai-token
+  storage:
+    path: ./target/test-storage
+  mail:
+    enabled: false

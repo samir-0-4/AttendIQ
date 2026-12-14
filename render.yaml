@@ -1,0 +1,79 @@
+services:
+  - type: web
+    name: attendiq-backend
+    runtime: docker
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    region: singapore
+    plan: free
+    healthCheckPath: /actuator/health
+    envVars:
+      - key: APP_ENV
+        value: prod
+      - key: JAVA_OPTS
+        value: -XX:MaxRAMPercentage=75.0 -Xmx350m -Xms128m
+      - key: DB_URL
+        sync: false
+      - key: FLYWAY_DB_URL
+        sync: false
+      - key: DB_USER
+        sync: false
+      - key: DB_PASSWORD
+        sync: false
+      - key: DB_POOL_SIZE
+        value: "5"
+      - key: JWT_SECRET
+        sync: false
+      - key: BIOMETRIC_ENCRYPTION_KEY
+        sync: false
+      - key: AI_SERVICE_URL
+        # Render Free web services cannot receive private hostport requests; set https://<ai-service>.onrender.com
+        sync: false
+      - key: AI_SERVICE_TOKEN
+        sync: false
+      - key: FRONTEND_URL
+        sync: false
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: COOKIE_SAME_SITE
+        value: None
+      - key: STORAGE_TYPE
+        value: disabled
+      - key: STORAGE_ENDPOINT
+        sync: false
+      - key: STORAGE_BUCKET
+        sync: false
+      - key: STORAGE_REGION
+        sync: false
+      - key: STORAGE_ACCESS_KEY
+        sync: false
+      - key: STORAGE_SECRET_KEY
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: MAIL_ENABLED
+        value: "false"
+      - key: MAIL_PROVIDER
+        value: brevo
+      - key: MAIL_FROM
+        value: noreply@attendiq.local
+      - key: MAIL_API_KEY
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false
+
+  - type: web
+    name: attendiq-ai-service
+    runtime: docker
+    dockerfilePath: ./ai-service/Dockerfile
+    dockerContext: ./ai-service
+    region: singapore
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: AI_SERVICE_TOKEN
+        sync: false
+      - key: ALLOW_MOCK_AI
+        value: "false"

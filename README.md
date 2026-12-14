@@ -1,265 +1,128 @@
-# Student Attendance Management System
+# AttendIQ
 
-## Overview
+**Intelligent Attendance. Smarter Education.**
 
-An AI-powered web-based attendance management system featuring facial recognition for automated attendance tracking. The system supports three user roles: **Admin**, **Teacher**, and **Student**, each with role-specific dashboards and functionalities.
+AttendIQ is a multi-institution attendance platform evolved from the legacy `RollWise` Servlet/JSP project. It supports lecture-session attendance, signed QR check-ins, consent-gated face verification, attendance recovery planning, risk forecasting, and role-based analytics.
 
-## Key Features
+---
 
-### 🎯 AI-Powered Face Recognition
+## Live Cloud Deployment & Portfolio Demo (₹0 Stack)
 
-- **Face Enrollment**: Register student faces through admin panel.
-- **Live Self-Attendance**: Students mark attendance using webcam with blink detection for liveness verification.
-- **Classroom Attendance**: Teachers upload classroom photos for automatic batch attendance marking with detection for unknown faces.
-- **Attendance Protection**: 'Present' status is protected for the calendar day and cannot be accidentally overwritten as 'Absent'.
-- **Mock Mode Support**: System can run without AI libraries for testing (returns dummy data).
+- [Production portal](https://attendiq-eight.vercel.app) uses the production Render backend and Neon `main`.
+- [Public demo](https://attendiq-demo-six.vercel.app/login) uses a separate Render backend and Neon `demo`. Choose a role and select **Sign In** to browse the read-only sample campus.
 
-### 📝 Smart Excuse Letter System
+**Interactive Demo Accounts (`https://attendiq-demo-six.vercel.app/login`, institution `ATQ-UNI`, password `AttendIQ@2026`):**
+- **Admin:** `admin@attendiq.dev`
+- **Teacher:** `teacher@attendiq.dev`
+- **Student:** `student@attendiq.dev`
+- **Parent:** `parent@attendiq.dev`
 
-- **Digital Submission**: Students upload medical certificates or other documents directly via dashboard.
-- **OCR & AI Analysis**: Automatic text extraction from uploaded images/PDFs using Tesseract OCR.
-- **Auto-Categorization**: AI suggests category (Medical, Family, Personal) based on content.
-- **Teacher Workflow**: Review interface with Approve, Reject, and **Hold** options.
+Sign-in checks that the API and database are ready. A cold start can take several minutes on Render Free. When the check reaches its time limit, select **Try again** to check again.
 
-### 👨‍💼 Admin Section
+New institution registration requires a verification email delivered via Brevo (`MAIL_PROVIDER=brevo`). Medical document uploads use private S3-compatible Backblaze B2 storage (`STORAGE_TYPE=s3`), the AI attendance assistant supports free-tier Groq (`openai/gpt-oss-20b`) with deterministic fallback, and unsupervised 2D webcam automatic check-in defaults to restricted (`automatic_biometric_checkin_enabled=false` via Flyway `V5`) because 2D RGB cameras cannot reliably stop clean pre-recorded HD video replays. Dynamic QR, manual marking, and teacher-confirmed Classroom Photo remain enabled by default. See the [live deployment audit](docs/LIVE_DEPLOYMENT_AUDIT.md) for verified production results and biometric test distinctions.
 
-- User management (add/remove teachers and students).
-- Face enrollment system for students.
-- Declare holidays and send emergency alerts.
-- View comprehensive attendance reports.
-- Automated email notifications to parents.
-- Audit logging for all system actions.
-
-### 👩‍🏫 Teacher Section
-
-- **Modernized Dashboard**: Clean, card-based UI with quick actions.
-- Mark attendance manually or via Excel upload.
-- Classroom photo attendance (AI-powered batch recognition) with feedback for unrecognized students.
-- Automatic attendance percentage calculation with visual progress bars.
-- Warning emails for students below 75% attendance.
-- View student attendance analytics.
-- **Excuse Management**: Review, Approve, Reject, or Hold student excuse letters with AI insights.
-
-### 👨🎓 Student Section
-
-- Live self-attendance with webcam (face + blink verification).
-- View personal attendance records and statistics.
-- Receive email notifications for low attendance.
-- Access to holiday and alert announcements.
-- **Excuse Submission**: Easy-to-use form for submitting absence excuses with medical document upload.
-
-## Technology Stack
-
-### Backend
-
-- **Java 8** - Core application logic.
-- **Servlet/JSP** - Web application framework.
-- **PostgreSQL JDBC** - Direct database connectivity for performance.
-- **Maven** - Dependency management and build tool.
-- **Apache Tomcat 9** - Application server.
-
-### Frontend
-
-- **HTML5/CSS3** - Structure and styling.
-- **JavaScript** - Client-side interactivity.
-- **Bootstrap 5** - Responsive UI framework.
-- **FontAwesome 6** - Vector icons.
-- **SweetAlert2** - Modern popup notifications.
-- **AJAX** - Asynchronous requests.
-
-### AI/ML Services
-
-- **Python 3.13** - AI service runtime.
-- **Flask** - Python web framework.
-- **OpenCV** - Image processing.
-- **face_recognition** - Face detection and encoding (based on dlib).
-- **NumPy** - Numerical computations.
-- **Tesseract OCR** - Optical Character Recognition for document parsing.
-- **Pillow (PIL)** - Image processing helper.
-
-### Database
-
-- **PostgreSQL** - Primary database (`attendance_system`).
-- Schema includes: users, students, teachers, attendance records, face data, audit logs.
-
-### Security
-
-- **BCrypt** password hashing.
-- Session-based authentication.
-- Role-based access control (RBAC).
+---
 
 ## Architecture
 
-```
-┌─────────────────┐         ┌──────────────────┐
-│   Web Browser   │ ◄─────► │  Tomcat Server   │
-│   (Frontend)    │         │  (Java Backend)  │
-└─────────────────┘         └────────┬─────────┘
-                                     │
-                                     │ HTTP
-                                     ▼
-                            ┌─────────────────┐
-                            │  Python AI      │
-                            │  Service :5000  │
-                            └─────────────────┘
-                                     │
-                                     ▼
-                            ┌─────────────────┐
-                            │   PostgreSQL    │
-                            │    Database     │
-                            └─────────────────┘
+```text
+Admin / Teacher / Student / Parent
+                 |
+        React TypeScript PWA (Vite / Vercel / Nginx)
+                 |  REST (/api/v1) + STOMP WebSocket (/ws)
+                 v
+        Spring Boot 3.4 Backend (Java 21)
+          /       |       \
+         /        |        \
+ PostgreSQL   FastAPI AI   Private Storage
+ (Flyway)     (Uvicorn)    (Local / S3 SigV4)
 ```
 
-## Installation and Setup
+- **Spring Boot (`backend/`):** Authoritative source for authentication, `HttpOnly` JWT + refresh token rotation, CSRF protection, institution multi-tenancy, timetables, attendance transactions, encrypted biometric templates, private attachments, notifications, and exports.
+- **FastAPI (`ai-service/`):** Stateless inference microservice authenticated via `X-AI-Service-Token` for OpenCV face detection/embeddings (YuNet/SFace ONNX or OpenCV descriptor fallback), challenge liveness & passive checks, Tesseract + PyMuPDF OCR, and deterministic risk forecasting.
+- **React TypeScript PWA (`frontend/`):** Responsive light/dark UI with `Cmd/Ctrl + K` command palette, Recharts visualizations, PWA offline fallback & teacher draft sync, and role-specific dashboards.
 
-### Prerequisites
+---
 
-- Java 8 or higher
-- Maven 3.6+
-- PostgreSQL 12+
-- Python 3.8+
-- (Optional) cmake - Required for full AI functionality
+## Screenshots
 
-### 1. Clone the Repository
+### Landing & Mobile Responsive Experience
+![AttendIQ Desktop Landing](docs/screenshots/landing-desktop.png)
+![AttendIQ Mobile Responsive View](docs/screenshots/mobile-landing.png)
+
+### Guided Campus Setup, Dynamic QR Attendance & Student Portal
+![Campus Setup Wizard](docs/screenshots/setup-wizard.png)
+![Teacher Dynamic QR Attendance](docs/screenshots/teacher-qr.png)
+![Student Dashboard](docs/screenshots/student-dashboard.png)
+
+---
+
+## Key Capabilities
+
+- **Controlled Account Lifecycle:** Only `ADMIN` + new Institution registration is public (`/register`). Teachers, Students, and Parents are onboarded by administrators (or permitted teachers) via single-use email invitations or forced-change temporary passwords.
+- **Guided 9-Step Campus Onboarding & Full Academic CRUD:** Academic years, departments, programs/courses, semesters, subjects, classrooms, class sections, teacher assignments, student enrollments, and semester promotion are completely manageable from the UI.
+- **Attendance Engine 2.0:** `SCHEDULED` -> `OPEN` -> `CLOSED` / `CANCELLED` lecture sessions, manual roster marking, Excel `.xlsx` template download & validated workbook preview/import, rotating HMAC-SHA256 QR check-in with replay protection, consent-based face verification, and student correction workflows with `PRESENT` protection.
+- **Intelligent Excuses, Calculator, Risk Radar & Assistant:** Private attachment uploads with magic-byte checks, Tesseract/PyMuPDF OCR & advisory date/duplicate checks, deterministic target calculator, and role-scoped assistant (works offline/without external LLM keys; optional Groq integration).
+- **Reporting & Security Audit:** Filterable paginated attendance reports exported cleanly as CSV, Excel (`.xlsx`), and PDF with formula-injection protection, cross-tenant IDOR defenses, and production secret fail-fast validation.
+
+---
+
+## Project Structure
+
+```text
+├── backend/       # Java 21 + Spring Boot 3.4 + Flyway (V1-V5) + Spring Security
+├── ai-service/    # Python 3.13 + FastAPI + OpenCV + Tesseract + PyMuPDF + Scikit-learn
+├── frontend/      # React + TypeScript + Vite + Tailwind + Playwright E2E + PWA
+├── docs/          # Architecture, API, Database, Security, E2E & Deployment Docs
+├── .github/       # GitHub Actions CI workflows
+├── docker-compose.yml
+├── render.yaml
+└── .env.example
+```
+
+---
+
+## Quick Start
+
+### Option 1: Docker Compose
 
 ```bash
-git clone https://github.com/samiralam04/StudentAttendanceManagementSystem.git
-cd StudentAttendanceManagementSystem
+cp .env.example .env
+docker compose up --build -d
 ```
 
-### 2. Database Setup
+- Frontend PWA: `http://localhost:3000`
+- Backend API & Swagger UI (`dev`): `http://localhost:8080/swagger-ui.html`
+- Mailpit Dev Email UI: `http://localhost:8025`
+
+### Option 2: Run Services Locally
+
+See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for local non-Docker execution and `dev` / `demo` profile usage.
+
+---
+
+## Verification Commands
 
 ```bash
-# Create PostgreSQL database
-createdb attendance_system
+# Backend integration & unit tests (default H2 or real PostgreSQL)
+mvn -f backend/pom.xml test
 
-# Configuration:
-# Create a .env file in the root directory with:
-DB_URL=jdbc:postgresql://localhost:5432/attendance_system
-DB_USER=your_username
-DB_PASSWORD=your_password
+# AI service lint & unit tests
+ai-service/.venv/bin/ruff check ai-service/app ai-service/tests
+ai-service/.venv/bin/pytest ai-service/tests -v
+
+# Frontend lint, unit tests, and production PWA build
+npm --prefix frontend run lint && npm --prefix frontend test && npm --prefix frontend run build
+
+# Full Empty-DB Playwright E2E verification (requires running local stack)
+npx --prefix frontend playwright test --config=frontend/playwright.config.ts --reporter=list
 ```
 
-### 3. Python AI Service Setup
+---
 
-```bash
-cd python_services
+## Documentation
 
-# Create virtual environment
-python3 -m venv venv
-
-# Activate virtual environment
-source venv/bin/activate  # macOS/Linux
-# OR
-venv\Scripts\activate     # Windows
-
-# Install dependencies
-pip install -r requirements.txt
-
-# For full AI functionality (optional):
-brew install cmake  # macOS
-# OR
-sudo apt-get install cmake  # Ubuntu/Debian
-
-# Then install face_recognition
-pip install face_recognition
-
-# Install OCR dependencies
-pip install pytesseract Pillow
-```
-
-### 4. Start Python AI Service
-
-```bash
-# From python_services directory
-./start_python_service.sh
-
-# Verify with: curl http://localhost:5000/status
-```
-
-### 5. Build and Deploy Java Application
-
-```bash
-# From project root directory
-mvn clean package cargo:run
-
-# Application will start on http://localhost:8080/StudentAttendanceManagementSystem
-```
-
-## Running the Application
-
-### Start Both Services
-
-1. **Python AI Service** (Terminal 1):
-
-   ```bash
-   cd python_services
-   ./start_python_service.sh
-   ```
-
-2. **Java Application** (Terminal 2):
-   ```bash
-   mvn cargo:run
-   ```
-
-## API Endpoints (Python Service)
-
-| Endpoint               | Method | Purpose                                      |
-| ---------------------- | ------ | -------------------------------------------- |
-| `/enroll-face`         | POST   | Enroll student face, returns 128-d encoding  |
-| `/verify-live-student` | POST   | Verify identity + liveness (blink detection) |
-| `/recognize-class`     | POST   | Batch face recognition from classroom photo  |
-| `/status`              | GET    | Check service and AI model status            |
-| `/health`              | GET    | Basic health check                           |
-
-## Troubleshooting
-
-### Python Service Issues
-
-**Problem**: "Python service unreachable"
-
-- Ensure Python service is running: `ps aux | grep app.py`
-- Check port 5000 is available: `lsof -i :5000`
-- Restart service: `pkill -f app.py && ./start_python_service.sh`
-
-**Problem**: "AI libraries not available"
-
-- This is expected if cmake/face_recognition isn't installed. System runs in mock mode (returns dummy data).
-
-### Java Application Issues
-
-**Problem**: "Port 8080 already in use"
-
-- Kill existing process: `lsof -ti:8080 | xargs kill -9`
-- Restart: `mvn cargo:run`
-
-**Problem**: "Database connection failed"
-
-- Verify PostgreSQL is running.
-- Check credentials in `.env` file.
-
-## Features in Detail
-
-### Attendance Logic
-
-The system implements strict attendance rules:
-
-- **Daily Lock**: Once a student is marked "Present", they cannot be marked "Absent" for the rest of the day by automatic systems (prevents overwriting by classroom photos where they might be out of frame).
-- **Manual Overrides**: Teachers can still upgrade an "Absent" status to "Present" if needed.
-- **Reporting**: Automatic calculation of percentage with color-coded status indicators (Green > 75%, Yellow > 50%, Red < 50%).
-
-### Classroom AI Recognition
-
-The classroom attendance feature processes group photos. If any student is detected but not recognized (not matching any enrolled encoding), the system provides a warning message to the teacher: "One or more students were not recognized."
-
-## License
-
-This project is licensed under the MIT License.
-© 2026 Samir Alam. All rights reserved.
-
-## Contact
-
-**Developer**: Samir Alam  
-**Year**: 2025
-
-Feel free to reach out for suggestions, collaborations, or support.
+- [End-to-End Test Report](docs/E2E_TEST_REPORT.md) · [Final Production Audit](docs/FINAL_AUDIT.md) · [Go-Live Progress](docs/GO_LIVE_PROGRESS.md)
+- [Deployment Guide](docs/DEPLOYMENT.md) · [Live Deployment Audit](docs/LIVE_DEPLOYMENT_AUDIT.md) · [Production Env Vars](docs/PRODUCTION_ENVIRONMENT.md)
+- [User Guides](docs/USER_GUIDE.md) · [Admin](docs/ADMIN_GUIDE.md) · [Teacher](docs/TEACHER_GUIDE.md) · [Student](docs/STUDENT_GUIDE.md) · [Parent](docs/PARENT_GUIDE.md)
+- [Architecture](docs/ARCHITECTURE.md) · [API Reference](docs/API.md) · [Database](docs/DATABASE.md) · [Security](docs/SECURITY.md) · [Migration](docs/MIGRATION.md)

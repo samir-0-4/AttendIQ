@@ -1,0 +1,51 @@
+# Safe public demonstration profile (isolated demo DB, synthetic ATQ-UNI data, outbound email & credential mutation disabled)
+attendiq:
+  demo-mode: true
+  cookie-secure: ${COOKIE_SECURE:false}
+  cookie-same-site: ${COOKIE_SAME_SITE:Lax}
+  jwt:
+    secret: ${JWT_SECRET:dev-only-change-this-secret-key-at-least-64-characters-long-for-hs512-signing}
+  biometric:
+    encryption-key: ${BIOMETRIC_ENCRYPTION_KEY:dev-only-32-byte-encryption-key!}
+  ai-service:
+    url: ${AI_SERVICE_URL:http://localhost:8000}
+    token: ${AI_SERVICE_TOKEN:dev-ai-service-token-change-me}
+  storage:
+    type: ${STORAGE_TYPE:disabled}
+    path: ${STORAGE_PATH:./storage}
+  mail:
+    enabled: false
+
+spring:
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/attendiq}
+    username: ${DB_USER:postgres}
+    password: ${DB_PASSWORD:postgres}
+    hikari:
+      maximum-pool-size: ${DB_POOL_SIZE:5}
+      minimum-idle: 0
+  flyway:
+    url: ${FLYWAY_DB_URL:${DB_URL:jdbc:postgresql://localhost:5432/attendiq}}
+    user: ${DB_USER:postgres}
+    password: ${DB_PASSWORD:postgres}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
+
+management:
+  health:
+    mail:
+      enabled: false
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never

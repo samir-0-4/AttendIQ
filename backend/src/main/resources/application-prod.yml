@@ -1,0 +1,56 @@
+spring:
+  datasource:
+    url: ${DB_URL}
+    username: ${DB_USER}
+    password: ${DB_PASSWORD}
+    hikari:
+      maximum-pool-size: ${DB_POOL_SIZE:5}
+      minimum-idle: 0
+  flyway:
+    url: ${FLYWAY_DB_URL:${DB_URL}}
+    user: ${DB_USER}
+    password: ${DB_PASSWORD}
+
+attendiq:
+  cookie-secure: true
+  jwt:
+    secret: ${JWT_SECRET}
+  biometric:
+    encryption-key: ${BIOMETRIC_ENCRYPTION_KEY}
+  ai-service:
+    url: ${AI_SERVICE_URL}
+    token: ${AI_SERVICE_TOKEN}
+  storage:
+    type: ${STORAGE_TYPE:disabled}
+    uploads-enabled: ${STORAGE_UPLOADS_ENABLED:false}
+    path: ${STORAGE_PATH:./storage}
+    endpoint: ${STORAGE_ENDPOINT:}
+    bucket: ${STORAGE_BUCKET:}
+    region: ${STORAGE_REGION:auto}
+    access-key: ${STORAGE_ACCESS_KEY:}
+    secret-key: ${STORAGE_SECRET_KEY:}
+  mail:
+    enabled: ${MAIL_ENABLED:false}
+
+logging:
+  level:
+    root: WARN
+    com.attendiq: INFO
+
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
+
+management:
+  health:
+    mail:
+      enabled: ${SMTP_HEALTH_ENABLED:false}
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never

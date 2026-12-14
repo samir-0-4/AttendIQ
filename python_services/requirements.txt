@@ -1,8 +1,0 @@
-flask==3.0.0
-opencv-python>=4.8.0
-face_recognition
-numpy>=1.26.0
-# Note: dlib is a dependency of face_recognition and requires cmake installed on the system
-# If installation fails, please install cmake: brew install cmake (on Mac)
-pytesseract
-Pillow

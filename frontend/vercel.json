@@ -1,0 +1,36 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "vite",
+  "buildCommand": "npm run build",
+  "outputDirectory": "dist",
+  "rewrites": [
+    {
+      "source": "/api/(.*)",
+      "has": [{ "type": "host", "value": "attendiq-demo-six.vercel.app" }],
+      "destination": "https://attendiq-demo-backend.onrender.com/api/$1"
+    },
+    {
+      "source": "/api/(.*)",
+      "has": [{ "type": "host", "value": "attendiq-eight.vercel.app" }],
+      "destination": "https://attendiq-backend-nzpl.onrender.com/api/$1"
+    },
+    {
+      "source": "/((?!api(?:/|$)|assets/|icons/|icon\\.svg$|social-preview\\.png$|offline\\.html$|manifest\\.webmanifest$|sw\\.js$|registerSW\\.js$|workbox-.*\\.js$).*)",
+      "destination": "/index.html"
+    }
+  ],
+  "headers": [
+    {
+      "source": "/(sw\\.js|registerSW\\.js|manifest\\.webmanifest)",
+      "headers": [{ "key": "Cache-Control", "value": "no-cache" }]
+    },
+    {
+      "source": "/(.*)",
+      "headers": [
+        { "key": "X-Content-Type-Options", "value": "nosniff" },
+        { "key": "X-Frame-Options", "value": "DENY" },
+        { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" }
+      ]
+    }
+  ]
+}
